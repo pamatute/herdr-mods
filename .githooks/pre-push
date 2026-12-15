@@ -1,0 +1,6 @@
+#!/bin/sh
+# No pushea si fallan los tests o si el home no corre lo que tiene el checkout (sincronizá y probalo en Herdr).
+root=$(git rev-parse --show-toplevel)
+node --test "$root"/packages/*/mods/*/*.test.mjs || exit 1
+[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] || exit 0
+"$root/scripts/sync.sh" --check

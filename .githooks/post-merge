@@ -1,0 +1,4 @@
+#!/bin/sh
+# Después de un pull, Herdr corre lo que quedó en el checkout. Un worktree no toca el home.
+[ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] || exit 0
+exec "$(git rev-parse --show-toplevel)/scripts/sync.sh"

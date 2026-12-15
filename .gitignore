@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+
+# Herdr escribe sus tipos y reportes de error en cada carpeta de mod que carga
+*.d.ts
+jsconfig.json
+*.error
+
+# Ajustes de agentes de código
+/.claude/
