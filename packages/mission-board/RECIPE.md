@@ -4,7 +4,7 @@ Los planes y PRs de todos los repos abiertos en Herdr, en tablero, lista o PRs, 
 
 ## Qué se ve
 
-Un título con el resumen de repos, planes y PRs, un selector Tablero, Lista y PRs, y el botón Desacoplar. Debajo, una franja con locks, datos viejos y worktrees para limpiar. El tablero tiene una columna por estado (Te necesita, Para mergear, Trabajando, Pausado, Planificado, Hecho) y esconde las vacías. Cada tarjeta muestra repo, título, avance, fecha y PR con el color de sus checks.
+Un título con el resumen de repos, planes y PRs, un selector Sesiones, Planes y PRs (con Tablero o Lista dentro de Planes), y el botón Desacoplar. Debajo, una franja con locks, datos viejos y worktrees para limpiar. El tablero tiene una columna por estado (Te necesita, Para mergear, Trabajando, Pausado, Planificado, Hecho) y esconde las vacías. Cada tarjeta muestra repo, título, avance, fecha y PR con el color de sus checks. Los planes que parecen hechos, para auditar u obsoletos llevan una marca. Props opcionales: `flota`, `staleDays`, `idleDays` y `auditPrompt` (con `{repo}` y `{planes}`), que suma el botón de auditar.
 
 ## Cómo se comporta
 
@@ -19,4 +19,4 @@ Solo macOS. Necesita `gh` con sesión iniciada. El tablero depende de la convenc
 
 ## Listo cuando
 
-Abrí el board con `herdr-app do mod.open --name mission-board`, pasá por las tres vistas y abrí un PR desde la vista PRs. Tocá Desacoplar, llevá la ventana a otro monitor y cerrala con Cerrar.
+Abrí el board con `herdr-app do mod.open --name mission-board`, pasá por las tres pestañas y abrí un PR desde la vista PRs. Tocá Desacoplar, llevá la ventana a otro monitor y cerrala con Cerrar.
