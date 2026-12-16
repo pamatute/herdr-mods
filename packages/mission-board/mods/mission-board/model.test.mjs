@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
 import { countTasks, parseLedger, planStatus, planLine, slugOf, normalizePr, mtimeMs, prsFor,
-  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark, tracker } from "./model.js";
+  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark, tracker, migrateView, prIndex } from "./model.js";
 
 const H = 3600e3, NOW = Date.parse("2026-11-17T12:00:00Z");
 test("countTasks", () => equal(countTasks("### Task 1: A\n## x\n### Task 2: B\n### Taskless"), 2));
@@ -169,6 +169,10 @@ test("planMark obsoleto y noGh", () => {
   equal(mark({ ...p, gh: { merged: "no", any: "yes" } }), null);
   equal(mark({ slug: "2026-12-10-x" }), null);
 });
+test("planMark obsoleto solo en draft o approved", () => {
+  for (const status of ["draft", "approved"]) equal(mark({ status, slug: "2026-10-01-x" }), "obsoleto");
+  for (const status of [null, "in-progress"]) equal(mark({ status, slug: "2026-10-01-x" }), null);
+});
 test("planMark precedencia", () => equal(mark({ steps: { done: 1, total: 1 }, ledgerDone: [1], ledgerMtime: MNOW - 20 * DAYMS }), "parece-hecho"));
 
 const handle = () => ({ n: 0, cancel() { this.n++; } });
@@ -193,4 +197,21 @@ test("tracker: una carga diferida que resuelve después de next() no aplica su r
   deepEqual(applied, ["nuevo"]);
   const late = load("tarde", slow); tr.dispose(); await late;
   deepEqual(applied, ["nuevo"]);
+});
+
+test("migrateView", () => {
+  deepEqual(migrateView("list", true), { view: "plans", plansView: "list" });
+  deepEqual(migrateView("board", false), { view: "plans", plansView: "board" });
+  deepEqual(migrateView(null, true), { view: "sessions", plansView: null });
+  deepEqual(migrateView(null, false), { view: "plans", plansView: null });
+  deepEqual(migrateView("sessions", false), { view: "plans", plansView: null });
+  deepEqual(migrateView("sessions", true), { view: "sessions", plansView: null });
+  deepEqual(migrateView("plans", true), { view: "plans", plansView: null });
+  deepEqual(migrateView("prs", false), { view: "prs", plansView: null });
+});
+test("prIndex da lo mismo que prsFor para cada slug", () => {
+  const prs = [{ number: 1, headRefName: "feat/a", body: "" }, { number: 3, headRefName: "x", body: "- Plan: `ai_docs/plans/a.md`" },
+    { number: 2, headRefName: "feat/b", body: "Plan: ai_docs/plans/b.md" }, { number: 4, headRefName: "main", body: "" }];
+  const idx = prIndex(prs);
+  for (const slug of ["a", "b", "c"]) deepEqual(idx.get(slug) ?? [], prsFor(slug, prs));
 });

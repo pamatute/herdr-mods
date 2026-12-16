@@ -78,9 +78,8 @@ const FIELDS = "number,title,url,isDraft,state,headRefName,headRefOid,body,merge
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 export async function readPrs(repo, run, prev, now) {
-  // Los checks solo importan en PRs abiertos, y pedirlos en los cerrados engorda la respuesta.
+  // Los checks solo importan en PRs abiertos, y pedirlos en los cerrados engorda la respuesta. Los mergeados llegan por readMerged.
   const queries = [["--state", "open", "--json", FIELDS + ",statusCheckRollup,reviewDecision,reviewRequests,author,mergeable,additions,deletions,updatedAt"],
-    ["--state", "merged", "--search", `merged:>=${day(now - 7 * 864e5)}`, "--json", FIELDS],
     ["--state", "closed", "--search", `closed:>=${day(now - 30 * 864e5)}`, "--json", FIELDS]];
   const result = await attempt(async () => {
     let all = [], incomplete = false;
