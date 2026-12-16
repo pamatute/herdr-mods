@@ -51,9 +51,10 @@ export async function readRepo(repo, run, prev, now) {
   if (exists.code === 0 && exists.stdout.trim() === "no") return { gone: true };
   if (exists.code !== 0 || exists.stdout.trim() !== "yes") {
     const err = { ok: false, err: exists.stderr || "no se pudo leer la carpeta" };
-    return { worktrees: remember(prev?.worktrees, err, now), checkouts: remember(prev?.checkouts, err, now), repoSlug: prev?.repoSlug ?? null };
+    return { worktrees: remember(prev?.worktrees, err, now), checkouts: remember(prev?.checkouts, err, now), repoSlug: prev?.repoSlug };
   }
-  const slug = prev?.repoSlug ?? await attempt(async () => {
+  // ponytail: undefined = sin consultar, null = consultado y sin origin
+  const slug = prev?.repoSlug !== undefined ? prev.repoSlug : await attempt(async () => {
     const r = await run("git", ["-C", repo, "remote", "get-url", "origin"]);
     return r.code === 0 ? repoSlug(r.stdout) : null;
   }).then((x) => (typeof x === "string" ? x : null));
@@ -162,7 +163,7 @@ export async function leerFlota(run, dir) {
       return j?.ok ? { ok: true, data: Object.values(j.archivos).map(parseFicha).filter(Boolean) } : { ok: false };
     }),
     attempt(async () => {
-      const r = await run("cat", [`${dir}/temas.json`]);
+      const r = await run("sh", ["-c", '[ -f "$1" ] || { echo "[]"; exit 0; }; cat "$1"', "_", `${dir}/temas.json`]);
       return r.code === 0 && parseTemas(r.stdout) ? { ok: true, text: r.stdout } : { ok: false };
     }),
   ]);

@@ -104,9 +104,8 @@ test("readRepo trae el owner/repo de origin una sola vez", async () => {
 });
 const ficha = JSON.stringify({ v: 1, session: "s", estado: "activa" });
 const flota = (o) => fakeRun({
-  sh: { code: o.sh ?? 0 },
+  sh: (args) => (args[1].startsWith("test") ? { code: o.sh ?? 0 } : o.cat ?? { code: 0, stdout: "[]" }),
   python3: o.py ?? { code: 0, stdout: JSON.stringify({ ok: true, archivos: { "a.json": ficha } }) },
-  cat: o.cat ?? { code: 0, stdout: "[]" },
 });
 test("leerFlota con carpeta ausente da existe false", async () => {
   equal((await leerFlota(flota({ sh: 1 }), "/f")).existe, false);
@@ -116,4 +115,20 @@ test("leerFlota falla por parte", async () => {
   equal(r.existe, true); equal(r.fichas.ok, true); equal(r.fichas.data.length, 1); equal(r.temas.ok, false);
   const p = await leerFlota(flota({ py: { code: 0, stdout: JSON.stringify({ ok: false }) } }), "/f");
   equal(p.fichas.ok, false); equal(p.temas.ok, true); equal(p.temas.text, "[]");
+});
+test("leerFlota: temas.json ausente es ok con lista vacia, un error de lectura no", async () => {
+  let script;
+  const run = fakeRun({ sh: (args) => { if (args[1].startsWith("test")) return { code: 0 }; script = args; return { code: 0, stdout: "[]\n" }; }, python3: { code: 0, stdout: JSON.stringify({ ok: true, archivos: {} }) } });
+  const r = await leerFlota(run, "/f");
+  equal(r.temas.ok, true); equal(r.temas.text.trim(), "[]"); equal(script[3], "/f/temas.json");
+  equal((await leerFlota(flota({ cat: { code: 1, stderr: "denegado" } }), "/f")).temas.ok, false);
+});
+test("readRepo no repite git remote si origin no existe", async () => {
+  let remotes = 0;
+  const run = fakeRun({ "sh": (args) => ({ code: 0, stdout: args[1].startsWith("test") ? "yes\n" : "" }),
+    "git": (args) => args.includes("remote") ? (remotes++, { code: 128, stderr: "no remote" }) : { code: 0, stdout: "worktree /r\nHEAD abc\nbranch refs/heads/main\n", stderr: "" } });
+  const a = await readRepo("/r", run, undefined, 1000);
+  equal(a.repoSlug, null);
+  equal((await readRepo("/r", run, a, 2000)).repoSlug, null);
+  equal(remotes, 1);
 });
