@@ -16,7 +16,7 @@ Solo lee mientras se ve. Si el bloque está escondido o la ventana minimizada, d
 
 El selector de arriba a la derecha cambia de pestaña y la recuerda. Son Sesiones, Planes y PRs. Sesiones aparece solo si existe la carpeta de flota.
 
-**Sesiones.** Una columna por tema con los agentes vivos, descriptos por su ficha de flota, los bloqueados primero. Al final, una columna de planes sin sesión: los que tienen marca y ningún agente vinculado. Si una lectura de fichas falla, se queda con las últimas buenas y avisa.
+**Sesiones.** Una columna por tema activo con los agentes vivos, descriptos por su ficha de flota, los bloqueados primero. Las sesiones cuyo tema no está activo o no tienen tema van a la columna "Sin tema". Al final, una columna de planes sin sesión: los que tienen marca y ningún agente vinculado. Si una lectura de fichas falla, se queda con las últimas buenas y avisa.
 
 **Planes.** Tablero o lista, como se describe abajo.
 
@@ -60,7 +60,7 @@ Un plan abierto puede traer una marca. Los planes con marca que el tablero no mu
 | ¿obsoleto? | Está en `draft` o `approved`, no tiene ledger ni PR, ninguna búsqueda en GitHub lo encontró y es más viejo que `staleDays` (30) días |
 | auditando | Una auditoría lanzada desde el board está viva sobre su repo. Reemplaza a la marca |
 
-Si GitHub no respondió, "¿obsoleto?" no se muestra. Sin `gh` se avisa. Un plan `done` o `archived` nunca tiene marca.
+Si GitHub no respondió, "¿obsoleto?" no se muestra. Esa tarjeta muestra "sin datos de GitHub". Un plan `done` o `archived` nunca tiene marca.
 
 ## Auditar
 
@@ -85,7 +85,7 @@ En `auditPrompt`, `{repo}` es la carpeta del repo y `{planes}` la lista de plane
 
 ## Ventana del plan
 
-Con Ver plan se abre en una columna al lado del board, y Desacoplar lo pasa a su propia ventana. También hay una ventana flotante con el plan en vivo. Se arrastra desde cualquier parte que no sea un botón, y abrir otro plan la reemplaza en el mismo lugar.
+Con Ver plan se abre en una columna al lado del board. Su botón Desacoplar lo pasa a una ventana flotante con el plan en vivo, que se arrastra desde cualquier parte que no sea un botón. Abrir otro plan reemplaza al anterior en el mismo lugar.
 
 - **El titular.** En qué task va, cuántas hay hechas, en curso y pendientes, cuánto tarda en promedio cada task y hace cuánto fue el último movimiento.
 - **Los agentes del plan.** Los que corren dentro del worktree y los de otra carpeta del mismo repo cuya sesión de Claude Code de las últimas dos horas nombra el plan, como el orquestador de superpowers. Un click lleva a ese agente. Desde la ventana desacoplada lo muestra en la ventana principal.
