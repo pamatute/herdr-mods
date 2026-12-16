@@ -10,13 +10,16 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 | `plan.js` | La ventana del plan. La misma vista del mod la usa cuando recibe `props().plan`: titular, agentes, línea de tiempo, navegación y evolución por task |
 | `model.js` | Funciones puras: estado de cada tarjeta, título y fecha del plan, unión de planes con PRs, grupos de PRs y bloqueos |
 | `read.js` | Lecturas con un `run` inyectado: un `sh` por checkout que junta planes, ledgers y el lock, `git worktree list`, `gh pr list` y `linkedCwds`, que vincula agentes de otra carpeta con un plan. No importa `herdr`, así los tests le pasan un falso |
-| `model.test.mjs`, `read.test.mjs` | Tests de los dos módulos puros |
+| `registry.js` | Registro de acciones con `read` y `write` inyectados: reservar, completar, borrar, vencer entradas (`reconcile`), escritura condicional con reintentos (`writeOp`), recuperación de JSON corrupto y el lanzamiento completo (`launchAction`) |
+| `model.test.mjs`, `read.test.mjs`, `registry.test.mjs` | Tests de los módulos puros |
 | `board.svg` | Ícono para un botón que abra el board |
 
 ## Estado
 
 - `localStorage` `mission-board.view`: la pestaña (`sessions`, `plans` o `prs`), y `mission-board.plansView`: `board` o `list` dentro de Planes. Un `board` o `list` viejo en `view` pasa a `plans` con ese `plansView` (`migrateView`). Sin preferencia, Sesiones si existe la carpeta de flota. Sin la carpeta, la pestaña Sesiones no aparece y un `sessions` guardado se ve como Planes sin borrarse.
-- Props: `flota` (carpeta de fichas y temas, `~/.local/share/flota` por defecto, con `~` expandido), `staleDays` (30) y `idleDays` (14), los umbrales de las marcas.
+- Props: `flota` (carpeta de fichas y temas, `~/.local/share/flota` por defecto, con `~` expandido), `staleDays` (30) y `idleDays` (14), los umbrales de las marcas, y `auditPrompt` (sin valor por defecto), el prompt de "Auditar N planes" con `{repo}` (ruta del checkout principal) y `{planes}` (slugs con su marca). Sin `auditPrompt` el botón no aparece.
+- `mission-board-actions.json` en el home principal (el de `main-home`, o `appHome()` en la copia principal) guarda las auditorías vivas, una por checkout. Las dos ventanas lo leen cada 3 s y escriben solo con `writeTextFile` condicional por `writeOp`. Un JSON corrupto se copia a `mission-board-actions.corrupt.json` y se reemplaza por uno vacío con escritura condicional. Las entradas se vencen solo con la máquina local en `ready` en `machines()`.
+- `this.pending` guarda en memoria las auditorías lanzadas cuyo `complete` no se pudo escribir. Cada 3 s se reintentan sin relanzar Claude, y mientras tanto el botón dice "auditoría sin registrar". `this.live` y `this.auditing` salen del registro más `this.pending`, y los planes de una auditoría viva muestran "auditando" en vez de su marca.
 - Cada item lleva `mark` y `noGh` de `planMark`, solo si tiene archivo del plan, y `repoSlug` del `origin` de su repo. Los que `cardState` oculta y tienen marca van a la columna Para revisar.
 - `this.merged` guarda por repo los PRs mergeados sin fecha (`readMerged`, tope de 200). `collect()` los une con los de `readPrs` por número. Hecho y las marcas salen de esa unión.
 - `this.cand` guarda por `<checkout>:<slug>` el resultado de `candidatePrs`: 24 h si respondió todo, 10 min si quedó algo `unknown`. La cola se arma en `collect()` con los planes sin mergeado conocido (la lista de mergeados llegó a 200 o falló) y los candidatos a "¿obsoleto?".
