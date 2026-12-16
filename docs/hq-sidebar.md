@@ -8,6 +8,10 @@ Una barra lateral para trabajar con muchas sesiones de agentes a la vez. Reempla
 | Proyectos | Cada space de esta máquina con sus sesiones vivas. Las que llevan más de `horas_pausa` sin actividad van a "en pausa · N", plegado |
 | Historial | Sesiones cerradas hoy. Un click abre la lista de hoy, 7 días y 30 días, con su resumen |
 
+## Vista de proyecto
+
+Un click en un proyecto pone todas sus sesiones activas lado a lado, cada una con una cabecera: estado, qué hace, en qué anda o qué espera, el pedido `PD-n`, el PR, el avance del plan y el contexto usado. ✕ Volver, o "HQ: volver al layout anterior" en la paleta, vuelve a tu layout. Tu layout no se modifica: la vista usa uno aparte, `hq-proyecto`.
+
 ## Colores
 
 - Verde, trabajando. Amarillo, terminó o te dejó un pedido. Rojo, bloqueada. Gris, idle.

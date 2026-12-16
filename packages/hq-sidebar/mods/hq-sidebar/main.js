@@ -3,7 +3,9 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { exec, run, theme, watchFolder, checking, props, home, agents, terminals, spaces,
-  shared, setShared, setAgentOrder, openOverlay } from "herdr";
+  shared, setShared, setAgentOrder, openOverlay, readTextFile, writeTextFile, appHome, layouts,
+  nextCommand, notify, machines } from "herdr";
+import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto } from "./layout.js";
 import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot } from "./model.js";
 import { leerFichas, historial, listarHistorial, prDeRama, pedido, avancePlan, expandir, contexto } from "./read.js";
 
@@ -29,9 +31,11 @@ export default class HqSidebar extends View {
     this.prCache = new Map(); this.prs = {}; this.planes = {}; this.contexto = {};
     this.host = ""; this.firma = ""; this.abiertos = new Set(); this.vistos = new Set();
     this.vista = { sesiones: [], necesitan: [], proyectos: [] };
+    this.cx = cx;
     if (props()?.historial) { this.initHistorial(cx); return; }
     if (props()?.header || props()?.mini) return;
     if (checking()) return;
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "volver") await this.volver(); cx.notify(); } });
     cx.spawn(async (cx) => {
       const r = await exec("hostname", [], { timeout: 5_000 }).catch(() => null);
       this.host = r?.code === 0 ? r.stdout.trim() : "";
@@ -106,7 +110,9 @@ export default class HqSidebar extends View {
     setAgentOrder(orden(necesitan, proys));
     const pedidos = Object.fromEntries(ss.map((s) => [s.address, pedido(s.ficha, this.prs[s.address]?.pr)]));
     setShared("hq.snapshot", snapshot({ sesiones: ss, proyectos: proys, necesitan, prs: this.prs, pedidos,
-      planes: this.planes, contexto: this.contexto, ts: Date.now() }));
+      planes: this.planes, contexto: this.contexto, ts: Date.now(),
+      origen: origenDeVuelta(localStorage.getItem("hq.origen"), layouts()) }));
+    if (this.cx) this.reconciliarVista(proys, this.cx);
   }
 
   colorEstado(s, t) {
@@ -150,11 +156,82 @@ export default class HqSidebar extends View {
     return out;
   }
 
-  // La vista de proyecto llega en la Task 7. Por ahora el click enfoca la primera sesión activa.
   clickProyecto(p, cx) {
-    const s = p.activas[0] ?? p.pausadas[0];
-    if (s) run("agent.focus", { terminal: s.address });
-    cx.notify();
+    if (!p.activas.length) {
+      const s = p.pausadas[0];
+      if (s) run("agent.focus", { terminal: s.address });
+      return;
+    }
+    cx.spawn(async (cx) => { await this.entrar(p.id, p.activas.map((s) => s.address)); cx.notify(); });
+  }
+
+  io() {
+    const path = `${appHome()}/layouts/${NOMBRE}.json`;
+    return {
+      leer: async () => { try { return await readTextFile(path); } catch { return null; } },
+      escribir: (json, expected) => writeTextFile(path, json, expected),
+      hashGuardado: () => localStorage.getItem("hq.hash"),
+      guardarHash: (h) => localStorage.setItem("hq.hash", h),
+      toast: (m) => notify({ title: "HQ", body: m, level: "warning", timeout: 8_000 }),
+    };
+  }
+
+  async escribirVista(columnas) {
+    const origen = origenDeVuelta(localStorage.getItem("hq.origen"), layouts());
+    let base;
+    try { base = JSON.parse(await readTextFile(`${appHome()}/layouts/${origen}.json`)); } catch { return false; }
+    const { maxColumnas } = conf();
+    const json = JSON.stringify(armarProyecto(base, columnas, { flota: props()?.flota, max_columnas: maxColumnas }), null, 2);
+    return escribirProyecto(this.io(), json);
+  }
+
+  // Guarda origen y vista recién después de escribir bien, y los repone si el switch falla.
+  async entrar(space, columnas) {
+    if (checking()) return;
+    const act = shared("layout");
+    const antes = { origen: localStorage.getItem("hq.origen"), vista: localStorage.getItem("hq.vista") };
+    if (act !== NOMBRE) localStorage.setItem("hq.origen", act);
+    if (!(await this.escribirVista(columnas))) {
+      if (antes.origen === null) localStorage.removeItem("hq.origen"); else localStorage.setItem("hq.origen", antes.origen);
+      return;
+    }
+    localStorage.setItem("hq.vista", JSON.stringify({ space, columnas, ts: Date.now() }));
+    try {
+      await run("layout.switch", { name: NOMBRE });
+    } catch {
+      for (const k of ["origen", "vista"]) antes[k] === null ? localStorage.removeItem(`hq.${k}`) : localStorage.setItem(`hq.${k}`, antes[k]);
+    }
+  }
+
+  async volver() {
+    if (checking()) return;
+    localStorage.removeItem("hq.vista");
+    if (shared("layout") === NOMBRE) await run("layout.switch", { name: origenDeVuelta(localStorage.getItem("hq.origen"), layouts()) });
+  }
+
+  // En hq-proyecto: restaura, reconcilia o vuelve. Fuera: borra una vista vieja si se cambió de layout a mano.
+  reconciliarVista(proys, cx) {
+    const vista = (() => { try { return JSON.parse(localStorage.getItem("hq.vista") ?? "null"); } catch { return null; } })();
+    if (shared("layout") !== NOMBRE) {
+      if (vista && Date.now() - vista.ts > 10_000) localStorage.removeItem("hq.vista");
+      return;
+    }
+    if (machines().find((m) => m.name === null)?.layout !== "ready" || this.reconciliando) return;
+    const p = vista && proys.find((x) => x.id === vista.space);
+    if (!vista || !p) { cx.spawn(async () => this.volver()); return; }
+    let cols = vista.columnas;
+    const swap = shared("hq.swap");
+    if (swap && cols.includes(swap)) { cols = [swap, ...cols.filter((c) => c !== swap)]; setShared("hq.swap", null); }
+    const r = reconciliar(cols, p.activas.map((s) => s.address));
+    const nuevas = r ?? (cols !== vista.columnas ? cols : null);
+    if (nuevas === null) return;
+    if (!nuevas.length) { cx.spawn(async () => this.volver()); return; }
+    this.reconciliando = true;
+    cx.spawn(async () => {
+      try {
+        if (await this.escribirVista(nuevas)) localStorage.setItem("hq.vista", JSON.stringify({ ...vista, columnas: nuevas, ts: Date.now() }));
+      } finally { this.reconciliando = false; }
+    });
   }
 
   abrirHistorial() {
@@ -187,11 +264,49 @@ export default class HqSidebar extends View {
             .child(f.resumen_final || `${f.que_hace || ""} · sin resumen`)))));
   }
 
+  datos(addr) {
+    const snap = shared("hq.snapshot") ?? {};
+    return { snap, s: (snap.sesiones ?? []).find((x) => x.address === addr) };
+  }
+
+  renderCabecera(addr, t) {
+    const { snap, s } = this.datos(addr);
+    if (!s) return div().size_full().p(8).text_size(11).text_color(t.dim).child("Sesión cerrada");
+    const pr = snap.prs?.[addr], plan = snap.planes?.[addr], ctx = snap.contexto?.[addr], ped = snap.pedidos?.[addr];
+    const etiquetas = [];
+    if (ped) etiquetas.push(ped);
+    if (pr?.pr) etiquetas.push(`PR #${pr.pr.number}${pr.pr.state === "MERGED" ? " mergeado" : ""}`);
+    if (pr?.incompleto) etiquetas.push("PR posiblemente incompleto");
+    if (pr?.viejo) etiquetas.push("datos viejos");
+    if (plan) etiquetas.push(`plan ${plan.hechas}/${plan.total}`);
+    const chip = (x) => div().px(7).rounded(9).border_1().border_color(t.border).text_size(10.5).text_color(t.muted).child(x);
+    return v_flex().size_full().px(10).py(7).gap(4).bg(t.raised)
+      .child(h_flex().gap(7).items_center()
+        .child(div().size(8).rounded(4).flex_none().bg(this.colorEstado(s, t)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(s.titulo))
+        .child(ctx == null ? div() : div().text_size(10.5).text_color(ctx > 80 ? t.blocked : ctx > 50 ? t.ansi3 : t.ansi2).child(`${ctx}%`))
+        .child(div().id(`volver-${addr}`).px(6).rounded(4).cursor_pointer().hover((x) => x.bg(t.hover)).text_size(11).text_color(t.muted)
+          .on_click(() => { localStorage.removeItem("hq.vista"); run("layout.switch", { name: snap.origen || "main-edited" }); }).child("✕ Volver")))
+      .child(div().truncate().text_size(11).text_color(t.muted).child(s.ficha?.espera?.motivo || s.ficha?.ahora || ""))
+      .child(h_flex().gap(5).children(etiquetas.map(chip)))
+      .child(plan ? h_flex().h(3).gap(2).children(Array.from({ length: plan.total }, (_, i) =>
+        div().flex_1().h(3).rounded(2).bg(i < plan.hechas ? t.ansi5 : t.border))) : div());
+  }
+
+  renderMini(addr, t) {
+    const { s } = this.datos(addr);
+    return h_flex().id(`mini-${addr}`).size_full().px(8).gap(6).items_center().cursor_pointer().hover((x) => x.bg(t.hover))
+      .on_click(() => setShared("hq.swap", addr))
+      .child(div().size(7).rounded(4).bg(s ? this.colorEstado(s, t) : t.dim))
+      .child(div().truncate().text_size(11).text_color(t.foreground).child(s?.titulo ?? addr));
+  }
+
   render() {
     const t = theme();
     const p = props() ?? {};
     if (p.historial) return this.renderHistorial(t);
-    if (p.header || p.mini) return div();
+    if (p.header) return this.renderCabecera(p.header, t);
+    if (p.mini) return this.renderMini(p.mini, t);
     const { necesitan, proyectos: proys } = this.vista;
     const filas = [];
     if (!this.fichasOk) filas.push(div().px(10).pt(8).text_size(11).text_color(t.ansi3).child("fichas no disponibles"));
