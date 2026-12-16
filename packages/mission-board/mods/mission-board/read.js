@@ -1,5 +1,5 @@
 // Lecturas del panel, sin imports de herdr: `run` es exec en el mod y un falso en los tests.
-import { normalizePr, slugOf, mtimeMs } from "./model.js";
+import { normalizePr, prsFor, slugOf, mtimeMs } from "./model.js";
 
 export function remember(prev, result, now) {
   if (result.ok) return { data: result.data, at: now, staleSince: null, err: null };
@@ -90,6 +90,31 @@ export async function readPrs(repo, run, prev, now) {
     return { ok: true, data: { prs: all.filter((p) => !seen.has(p.number) && seen.add(p.number)), incomplete } };
   });
   return remember(prev, result, now);
+}
+
+export async function readMerged(repo, run, prev, now) {
+  const result = await attempt(async () => {
+    const r = await run("gh", ["pr", "list", "--state", "merged", "--limit", "200", "--json", FIELDS], { cwd: repo });
+    if (r.code !== 0) return { ok: false, err: (r.stderr || r.stdout).trim() };
+    const list = JSON.parse(r.stdout);
+    return { ok: true, data: { prs: list.map(normalizePr), incomplete: list.length >= 200 } };
+  });
+  return remember(prev, result, now);
+}
+
+const CANDIDATES = 50;
+
+export async function candidatePrs(repo, slug, run) {
+  const queries = [["--head", `feat/${slug}`], ["--search", `${slug} in:body`]];
+  const reads = await Promise.all(queries.map((q) => attempt(async () => {
+    const r = await run("gh", ["pr", "list", ...q, "--state", "all", "--limit", String(CANDIDATES), "--json", FIELDS], { cwd: repo });
+    if (r.code !== 0) return { ok: false, err: (r.stderr || r.stdout).trim() };
+    const list = JSON.parse(r.stdout);
+    return { ok: true, full: list.length >= CANDIDATES, linked: prsFor(slug, list.map(normalizePr)) };
+  })));
+  const verdict = (pick) => reads.some((r) => r.ok && r.linked.some(pick)) ? "yes"
+    : reads.every((r) => r.ok && !r.full) ? "no" : "unknown";
+  return { any: verdict(() => true), merged: verdict((p) => p.state === "MERGED") };
 }
 
 // Agentes que trabajan en un plan desde otra carpeta: el orquestador de superpowers suele correr

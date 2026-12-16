@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
-import { remember, readRepo, readPrs } from "./read.js";
+import { remember, readRepo, readPrs, readMerged, candidatePrs } from "./read.js";
 
 const fakeRun = (table) => async (cmd, args) => {
   const r = table[cmd];
@@ -57,4 +57,35 @@ test("linkedCwds encuentra la carpeta cuya sesión reciente nombra el plan", asy
     (e, stdout, stderr) => ok({ code: e ? e.code : 0, stdout, stderr })));
   deepEqual(await linkedCwds("2026-12-09-plan-x", ["/r/A B", "/r/A B/wt-1", "/r/nada"], run), ["/r/A B/wt-1"]);
   deepEqual(await linkedCwds("x", [], run), []);
+});
+
+const pr = (n, o = {}) => ({ number: n, title: "t", url: "u", isDraft: false, state: "MERGED", headRefName: "feat/otro", body: "", mergedAt: "2026-12-01T00:00:00Z", closedAt: null, ...o });
+const ghRun = (head, search) => async (cmd, args) => {
+  const r = args.includes("--head") ? head : search;
+  return { code: 0, stdout: "[]", stderr: "", ...r, ...(r.list ? { stdout: JSON.stringify(r.list) } : {}) };
+};
+
+test("readMerged pide mergeados sin fecha y marca incompleto con 200", async () => {
+  let seen;
+  const run = async (cmd, args) => { seen = args; return { code: 0, stdout: JSON.stringify(Array.from({ length: 200 }, (_, i) => pr(i + 1))), stderr: "" }; };
+  const r = await readMerged("/r", run, undefined, 1000);
+  equal(seen.includes("merged"), true); equal(seen.some((a) => a.includes("merged:>=")), false); equal(seen.includes("--search"), false);
+  equal(r.data.prs.length, 200); equal(r.data.incomplete, true);
+  equal((await readMerged("/r", ghRun({ list: [pr(1)] }, {}), undefined, 1000)).data.incomplete, false);
+});
+test("candidatePrs: PR ajeno da no, vinculado por Plan: da merged yes", async () => {
+  const otro = pr(1, { body: "Plan: ai_docs/plans/otro.md" });
+  deepEqual(await candidatePrs("/r", "mi-plan", ghRun({ list: [] }, { list: [otro] })), { any: "no", merged: "no" });
+  const mio = pr(2, { body: "Plan: ai_docs/plans/mi-plan.md" });
+  deepEqual(await candidatePrs("/r", "mi-plan", ghRun({ list: [] }, { list: [mio] })), { any: "yes", merged: "yes" });
+  deepEqual(await candidatePrs("/r", "mi-plan", ghRun({ list: [pr(3, { headRefName: "feat/mi-plan", state: "OPEN", mergedAt: null })] }, { list: [] })), { any: "yes", merged: "no" });
+});
+test("candidatePrs: consulta fallida o llena no descarta", async () => {
+  const fail = { code: 1, stderr: "HTTP 502" };
+  deepEqual(await candidatePrs("/r", "p", ghRun({ list: [] }, fail)), { any: "unknown", merged: "unknown" });
+  const linked = pr(2, { headRefName: "feat/p" });
+  deepEqual(await candidatePrs("/r", "p", ghRun({ list: [linked] }, fail)), { any: "yes", merged: "yes" });
+  const llena = Array.from({ length: 50 }, (_, i) => pr(i + 10));
+  deepEqual(await candidatePrs("/r", "p", ghRun({ list: [linked] }, { list: llena })), { any: "yes", merged: "yes" });
+  deepEqual(await candidatePrs("/r", "p", ghRun({ list: [] }, { list: llena })), { any: "unknown", merged: "unknown" });
 });
