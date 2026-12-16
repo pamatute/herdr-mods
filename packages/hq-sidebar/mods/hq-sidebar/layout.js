@@ -49,7 +49,7 @@ export function hash(text) {
 export async function escribirProyecto({ leer, escribir, hashGuardado, guardarHash, toast }, json) {
   const actual = await leer();
   if (actual !== null && hash(actual) !== hashGuardado()) {
-    toast(`${NOMBRE}.json lo cambió otra cosa, no lo piso`);
+    toast(`${NOMBRE}.json lo cambió otra cosa y no lo piso. Para destrabar la vista, borrá ~/.config/herdr-app/layouts/${NOMBRE}.json`);
     return false;
   }
   try {
@@ -61,3 +61,7 @@ export async function escribirProyecto({ leer, escribir, hashGuardado, guardarHa
   guardarHash(hash(json));
   return true;
 }
+
+export const columnasVivas = (p, modo) => (modo === "todas" ? [...p.activas, ...p.pausadas] : p.activas).map((s) => s.address);
+
+export const debeReintentar = (rechazado, columnas) => rechazado !== columnas.join(",");

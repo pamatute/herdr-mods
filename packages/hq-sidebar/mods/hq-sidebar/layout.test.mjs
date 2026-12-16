@@ -62,3 +62,26 @@ test("escribirProyecto respeta la propiedad del archivo", async () => {
   assert.equal(await escribirProyecto(f, "{3}"), false);
   assert.equal(e.hash, hash("{mio}"));
 });
+
+test("columnasVivas según cómo se abrió la vista", async () => {
+  const { columnasVivas } = await import("./layout.js");
+  const p = { activas: [{ address: "a" }], pausadas: [{ address: "b" }, { address: "c" }] };
+  assert.deepEqual(columnasVivas(p, "activas"), ["a"]);
+  assert.deepEqual(columnasVivas(p, "todas"), ["a", "b", "c"]);
+  assert.deepEqual(columnasVivas({ activas: [], pausadas: [] }, "todas"), []);
+});
+
+test("no reintenta una escritura rechazada con las mismas columnas", async () => {
+  const { debeReintentar } = await import("./layout.js");
+  assert.equal(debeReintentar(null, ["a", "b"]), true);
+  assert.equal(debeReintentar("a,b", ["a", "b"]), false);
+  assert.equal(debeReintentar("a,b", ["a"]), true);
+});
+
+test("el toast de propiedad dice cómo salir", async () => {
+  let msg = "";
+  const ok = await escribirProyecto({ leer: async () => "{x}", escribir: async () => {}, hashGuardado: () => null,
+    guardarHash: () => {}, toast: (m) => { msg = m; } }, "{y}");
+  assert.equal(ok, false);
+  assert.match(msg, /borr/i);
+});
