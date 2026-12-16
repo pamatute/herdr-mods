@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { armarProyecto, reconciliar, origenDeVuelta, hash, escribirProyecto, pestanaActiva } from "./layout.js";
+import { armarProyecto, reconciliar, origenDeVuelta, hash, escribirProyecto, pestanaActiva, vivasElegidas } from "./layout.js";
 
 const base = { id: "root", type: "row", background: "x", children: [
   { id: "sidebar", type: "column", children: [] },
@@ -94,4 +94,12 @@ test("pestanaActiva da space y tab activos, o null sin space activo", () => {
   assert.equal(pestanaActiva(sp), "b/b2");
   assert.equal(pestanaActiva([{ id: "a", active: false, tabs: [] }]), null);
   assert.equal(pestanaActiva([{ id: "a", active: true, tabs: [] }]), "a/");
+});
+
+test("vivasElegidas conserva el orden elegido y saca las sesiones cerradas, de cualquier proyecto", () => {
+  const proys = [
+    { activas: [{ address: "t1" }], pausadas: [{ address: "t2" }] },
+    { activas: [{ address: "t9" }], pausadas: [] },
+  ];
+  assert.deepEqual(vivasElegidas(["t9", "t1", "t5", "t2"], proys), ["t9", "t1", "t2"]);
 });

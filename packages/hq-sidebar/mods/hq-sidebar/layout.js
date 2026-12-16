@@ -71,3 +71,9 @@ export const pestanaActiva = (sp) => {
   const s = sp.find((x) => x.active);
   return s ? `${s.id}/${s.tabs?.find((t) => t.active)?.id ?? ""}` : null;
 };
+
+// Vista armada con cmd+click: quedan las elegidas que siguen vivas, en cualquier proyecto.
+export const vivasElegidas = (cols, proys) => {
+  const vivas = new Set(proys.flatMap((p) => [...p.activas, ...p.pausadas].map((s) => s.address)));
+  return cols.filter((a) => vivas.has(a));
+};

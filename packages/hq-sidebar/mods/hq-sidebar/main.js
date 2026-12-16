@@ -5,7 +5,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, run, theme, watchFolder, checking, props, home, agents, terminals, spaces,
   shared, setShared, setAgentOrder, openOverlay, readTextFile, writeTextFile, appHome, layouts,
   nextCommand, notify, machines } from "herdr";
-import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto, columnasVivas, debeReintentar, pestanaActiva } from "./layout.js";
+import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto, columnasVivas, debeReintentar, pestanaActiva, vivasElegidas } from "./layout.js";
 import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot, columnasDe } from "./model.js";
 import { leerFichas, historial, listarHistorial, prDeRama, pedido, avancePlan, expandir, contexto } from "./read.js";
 
@@ -134,7 +134,10 @@ export default class HqSidebar extends View {
 
   fila(s, t, extra) {
     return v_flex().id(`s-${s.address}`).mx(6).px(8).py(4).rounded(6).cursor_pointer()
-      .hover((x) => x.bg(t.hover)).on_click((_e, cx) => cx.spawn(async () => this.irA(s.address)))
+      .when(this.elegidas().includes(s.address), (x) => x.bg(t.selected))
+      .hover((x) => x.bg(t.hover)).on_click((e, cx) => e.modifiers?.platform
+        ? this.elegir(s.address, cx)
+        : cx.spawn(async () => this.irA(s.address)))
       .child(h_flex().gap(7).items_center()
         .child(div().size(7).rounded(4).flex_none().bg(this.colorEstado(s, t)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(s.titulo))
@@ -165,6 +168,22 @@ export default class HqSidebar extends View {
   async irA(address) {
     if (shared("layout") === NOMBRE) await this.volver();
     try { await run("pane.focus", { terminal: address }); } catch { /* terminal cerrada */ }
+  }
+
+  elegidas() {
+    const v = leerS("vista");
+    return v?.modo === "elegidas" && shared("layout") === NOMBRE ? v.columnas : [];
+  }
+
+  // cmd+click suma o saca una sesión de la vista lado a lado, sin cambiar de space.
+  elegir(address, cx) {
+    const antes = this.elegidas();
+    const cols = antes.includes(address) ? antes.filter((a) => a !== address) : [...antes, address];
+    cx.spawn(async (cx) => {
+      if (!cols.length) await this.volver();
+      else await this.entrar("*", cols, "elegidas", leerS("vista")?.pestana);
+      cx.notify();
+    });
   }
 
   clickProyecto(p, cx) {
@@ -198,13 +217,13 @@ export default class HqSidebar extends View {
   }
 
   // Guarda origen y vista recién después de escribir bien, y los repone si el switch falla.
-  async entrar(space, columnas, modo) {
+  async entrar(space, columnas, modo, pestana) {
     if (checking()) return;
     const act = shared("layout");
     const antes = { origen: leerS("origen"), vista: leerS("vista") };
     if (act !== NOMBRE) ponerS("origen", act);
     if (!(await this.escribirVista(columnas))) { ponerS("origen", antes.origen); return; }
-    ponerS("vista", { space, columnas, modo, ts: Date.now() });
+    ponerS("vista", { space, columnas, modo, pestana, ts: Date.now() });
     try {
       await run("layout.switch", { name: NOMBRE });
     } catch {
@@ -230,7 +249,7 @@ export default class HqSidebar extends View {
       return;
     }
     if (!this.leido || machines().find((m) => m.name === null)?.layout !== "ready" || this.reconciliando) return;
-    const p = vista && proys.find((x) => x.id === vista.space);
+    const p = vista && (vista.modo === "elegidas" ? {} : proys.find((x) => x.id === vista.space));
     if (!vista || !p) { cx.spawn(async () => this.volver()); return; }
     // Elegir otra tab o space sale de la vista, sin botón de volver.
     const activa = pestanaActiva(spaces());
@@ -239,7 +258,7 @@ export default class HqSidebar extends View {
     let cols = vista.columnas;
     const swap = shared("hq.swap");
     if (swap && cols.includes(swap)) { cols = [swap, ...cols.filter((c) => c !== swap)]; setShared("hq.swap", null); }
-    const r = reconciliar(cols, columnasVivas(p, vista.modo));
+    const r = reconciliar(cols, vista.modo === "elegidas" ? vivasElegidas(cols, proys) : columnasVivas(p, vista.modo));
     const nuevas = r ?? (cols !== vista.columnas ? cols : null);
     if (nuevas === null) return;
     if (!nuevas.length) { cx.spawn(async () => this.volver()); return; }
