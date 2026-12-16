@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
 import { countTasks, parseLedger, planStatus, planLine, slugOf, normalizePr, mtimeMs, prsFor,
-  mergePlans, pickPane, cardState, looseBlocked, toClean } from "./model.js";
+  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark } from "./model.js";
 
 const H = 3600e3, NOW = Date.parse("2026-11-17T12:00:00Z");
 test("countTasks", () => equal(countTasks("### Task 1: A\n## x\n### Task 2: B\n### Taskless"), 2));
@@ -125,3 +125,39 @@ test("taskState", () => {
   equal(taskState(5, null, { steps: 2, stepsDone: 2 }), "done");
   equal(ledgerByTask("Task 2: implementer DONE en abc. Review despachado").tasks.get(2)[0].kind, "report");
 });
+
+const DAYMS = 24 * H, MNOW = Date.parse("2026-12-16T12:00:00Z"), MO = { staleDays: 30, idleDays: 14 };
+const mp = (o = {}) => ({ status: "approved", steps: { done: 0, total: 0 }, taskIds: [1, 2, 3], ledgerDone: null, ledgerMtime: null,
+  prOpenUpdatedAt: null, isDraftPr: false, slug: "2026-12-10-x", gh: { merged: "no", any: "no" }, ...o });
+const mark = (o) => planMark(mp(o), MNOW, MO).mark;
+test("slugMs", () => { equal(slugMs("2026-10-01-x"), Date.UTC(2026, 9, 1)); equal(slugMs("sin-fecha"), null); });
+test("planMark done y archived sin marca", () => {
+  for (const status of ["done", "archived"]) deepEqual(planMark(mp({ status, gh: { merged: "yes", any: "yes" } }), MNOW, MO), { mark: null, noGh: false });
+});
+test("planMark PR mergeado", () => equal(mark({ status: "draft", gh: { merged: "yes", any: "yes" } }), "parece-hecho"));
+test("planMark steps completos", () => {
+  equal(mark({ steps: { done: 4, total: 4 } }), "parece-hecho");
+  equal(mark({ steps: { done: 0, total: 0 } }), null);
+});
+test("planMark ledger completo como conjunto", () => {
+  equal(mark({ ledgerDone: [3, 1, 2] }), "parece-hecho");
+  equal(mark({ ledgerDone: [1, 1, 2, 3] }), "parece-hecho");
+  for (const ledgerDone of [[1, 2], [1, 2, 3, 4], [1, 2, 5]]) equal(mark({ ledgerDone }), null);
+  equal(mark({ taskIds: [], ledgerDone: [] }), null);
+});
+test("planMark auditar", () => {
+  const old = { ledgerDone: [1], ledgerMtime: MNOW - 15 * DAYMS };
+  equal(mark(old), "auditar");
+  equal(mark({ ...old, prOpenUpdatedAt: MNOW - DAYMS }), null);
+  equal(mark({ ledgerDone: [1], ledgerMtime: MNOW - 13 * DAYMS }), null);
+  equal(mark({ slug: "sin-fecha" }), null);
+});
+test("planMark obsoleto y noGh", () => {
+  const p = { slug: "2026-10-01-x" };
+  equal(mark(p), "obsoleto");
+  deepEqual(planMark(mp({ ...p, gh: { merged: "unknown", any: "unknown" } }), MNOW, MO), { mark: null, noGh: true });
+  deepEqual(planMark(mp({ steps: { done: 3, total: 3 }, gh: { merged: "unknown", any: "unknown" } }), MNOW, MO), { mark: "parece-hecho", noGh: true });
+  equal(mark({ ...p, gh: { merged: "no", any: "yes" } }), null);
+  equal(mark({ slug: "2026-12-10-x" }), null);
+});
+test("planMark precedencia", () => equal(mark({ steps: { done: 1, total: 1 }, ledgerDone: [1], ledgerMtime: MNOW - 20 * DAYMS }), "parece-hecho"));
