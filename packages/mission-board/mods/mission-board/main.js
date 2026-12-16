@@ -340,7 +340,8 @@ export default class MissionBoard extends View {
           const candidate = !localDone && !mine.length && planMark({ ...input, gh: { merged: "no", any: "no" } }, now, o).mark === "obsoleto";
           const any = mine.length || c?.any === "yes" ? "yes" : candidate ? c?.any ?? "unknown" : null;
           ({ mark, noGh } = planMark({ ...input, gh: { merged, any } }, now, o));
-          if (needsGh({ status, listsMerged, localDone, mergedFull, candidate }) && !fresh(c, now)) queue.push({ main, slug: plan.slug });
+          if (!mE) noGh = false;
+          if (needsGh({ status, listsMerged, localDone, mergedFull, candidate, mergedRead: !!mE }) && !fresh(c, now)) queue.push({ main, slug: plan.slug });
         }
         if (mark) (marked[main] ??= []).push({ slug: plan.slug, mark });
         items.push({

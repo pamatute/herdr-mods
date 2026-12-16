@@ -228,8 +228,8 @@ export function planMark(p, now, o) {
   return { mark: null, noGh };
 }
 
-export function needsGh({ status, listsMerged, localDone, mergedFull, candidate }) {
-  if (status === "done" || status === "archived") return false;
+export function needsGh({ status, listsMerged, localDone, mergedFull, candidate, mergedRead }) {
+  if (status === "done" || status === "archived" || !mergedRead) return false;
   return (!listsMerged && !localDone && !mergedFull) || candidate;
 }
 

@@ -63,7 +63,7 @@ export async function pendingRetry(pending, op) {
   return left;
 }
 
-export async function launchAction({ read, write, launch }, req, now, id) {
+export async function launchAction({ read, write, launch }, req, now, id, clock = Date.now) {
   const { conflict } = await writeOp(read, write, (r) => reserve(r, req, now, id));
   if (conflict) return { conflict };
   let ids;
@@ -72,7 +72,7 @@ export async function launchAction({ read, write, launch }, req, now, id) {
     return { error };
   }
   const entry = { id, tipo: req.tipo, checkout: req.checkout, planes: req.planes, items: [], persona: null,
-    tab: ids.tab, terminal: ids.terminal, desde: now };
+    tab: ids.tab, terminal: ids.terminal, desde: clock() };
   try { await writeOp(read, write, (r) => complete(r, entry)); return { entry }; } catch { return { entry, pending: true }; }
 }
 

@@ -171,3 +171,11 @@ test("pickSpace: el checkout exacto gana, después el mismo repo, si no null", (
   assert.equal(pickSpace(sp.filter((s) => s.id !== "main"), "/r/a", { wt: "/r/a" }).id, "wt");
   assert.equal(pickSpace(sp, "/r/c", { wt: "/r/a" }), null);
 });
+
+test("launchAction: desde es la hora en que llegan los ids, no la de la reserva", async () => {
+  const f = memFile(null);
+  const r = await launchAction({ read: f.read, write: f.write, launch: async () => ({ tab: "tb", terminal: "t1" }) }, req, NOW, "a", () => NOW + 30e3);
+  assert.equal(r.entry.desde, NOW + 30e3);
+  assert.equal(parseRegistry(f.text).entries[0].desde, NOW + 30e3);
+  assert.equal(reconcile(parseRegistry(f.text), [], true, NOW + 30e3 + 59e3).entries.length, 1);
+});

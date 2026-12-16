@@ -216,10 +216,15 @@ test("prIndex da lo mismo que prsFor para cada slug", () => {
   for (const slug of ["a", "b", "c"]) deepEqual(idx.get(slug) ?? [], prsFor(slug, prs));
 });
 test("needsGh: done y archived nunca van a la cola", () => {
-  const sin = { listsMerged: false, localDone: false, mergedFull: false, candidate: false };
+  const sin = { listsMerged: false, localDone: false, mergedFull: false, candidate: false, mergedRead: true };
   for (const status of ["done", "archived"]) equal(needsGh({ ...sin, status, candidate: true }), false);
   equal(needsGh({ ...sin, status: "draft" }), true);
   equal(needsGh({ ...sin, status: "draft", mergedFull: true }), false);
   equal(needsGh({ ...sin, status: "draft", mergedFull: true, candidate: true }), true);
   equal(needsGh({ ...sin, status: "draft", listsMerged: true }), false);
+});
+test("needsGh: sin la primera lectura de mergeados no se encola", () => {
+  const base = { status: "draft", listsMerged: false, localDone: false, mergedFull: false, candidate: true };
+  equal(needsGh({ ...base, mergedRead: false }), false);
+  equal(needsGh({ ...base, mergedRead: true }), true);
 });
