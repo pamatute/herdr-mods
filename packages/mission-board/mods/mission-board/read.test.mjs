@@ -76,6 +76,8 @@ test("readMerged pide mergeados sin fecha y marca incompleto con 200", async () 
 test("candidatePrs: PR ajeno da no, vinculado por Plan: da merged yes", async () => {
   const otro = pr(1, { body: "Plan: ai_docs/plans/otro.md" });
   deepEqual(await candidatePrs("/r", "mi-plan", ghRun({ list: [] }, { list: [otro] })), { any: "no", merged: "no" });
+  const viñeta = pr(5, { body: "- Plan: `ai_docs/plans/mi-plan.md`" });
+  equal((await candidatePrs("/r", "mi-plan", ghRun({ list: [] }, { list: [viñeta] }))).merged, "yes");
   const mio = pr(2, { body: "Plan: ai_docs/plans/mi-plan.md" });
   deepEqual(await candidatePrs("/r", "mi-plan", ghRun({ list: [] }, { list: [mio] })), { any: "yes", merged: "yes" });
   deepEqual(await candidatePrs("/r", "mi-plan", ghRun({ list: [pr(3, { headRefName: "feat/mi-plan", state: "OPEN", mergedAt: null })] }, { list: [] })), { any: "yes", merged: "no" });
