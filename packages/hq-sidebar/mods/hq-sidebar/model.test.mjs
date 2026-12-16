@@ -91,3 +91,16 @@ test("snapshot tiene todas las claves", () => {
   for (const k of ["sesiones", "proyectos", "necesitan", "prs", "pedidos", "planes", "contexto", "ts"]) assert.ok(k in s, k);
   assert.deepEqual(s.prs, {});
 });
+
+test("titulo sin etiquetas hc", () => {
+  const ss = sesiones({ agents: [ag("t1", "s1")], terminals: [term("t1")], spaces: [sp("s1", "A")],
+    fichas: [ficha({ terminal: "t1", primer_pedido: '<hc from="t93">decí hola</hc>' })], host: "pedros-macbook-air" });
+  assert.equal(ss[0].titulo, "decí hola");
+});
+
+test("columnasDe usa activas, si no pausadas", async () => {
+  const { columnasDe } = await import("./model.js");
+  assert.deepEqual(columnasDe({ activas: [{ address: "a" }], pausadas: [{ address: "b" }] }), ["a"]);
+  assert.deepEqual(columnasDe({ activas: [], pausadas: [{ address: "b" }] }), ["b"]);
+  assert.deepEqual(columnasDe({ activas: [], pausadas: [] }), []);
+});

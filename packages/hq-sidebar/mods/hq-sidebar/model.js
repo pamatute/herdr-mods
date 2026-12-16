@@ -32,6 +32,10 @@ function fichaDe(address, fichas, host) {
   return mejor;
 }
 
+const sinEtiquetas = (x) => String(x).replace(/<[^>]*>/g, "").trim();
+
+export const columnasDe = (p) => (p.activas.length ? p.activas : p.pausadas).map((s) => s.address);
+
 export function sesiones({ agents, terminals, spaces, fichas, host }) {
   const locales = new Set(spaces.filter((s) => s.machine == null).map((s) => s.id));
   const terms = new Map(terminals.map((t) => [t.address, t]));
@@ -43,7 +47,7 @@ export function sesiones({ agents, terminals, spaces, fichas, host }) {
     const ficha = fichaDe(a.address, fichas, h);
     out.push({
       address: a.address, space: a.space, tab: a.tab, status: a.status, since: a.since ?? null,
-      titulo: ficha?.que_hace || ficha?.primer_pedido || t?.title || a.title || a.address,
+      titulo: sinEtiquetas(ficha?.que_hace || ficha?.primer_pedido || t?.title || a.title || a.address),
       sinDescribir: !ficha?.que_hace, ficha,
     });
   }

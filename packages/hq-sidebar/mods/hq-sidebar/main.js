@@ -6,7 +6,7 @@ import { exec, run, theme, watchFolder, checking, props, home, agents, terminals
   shared, setShared, setAgentOrder, openOverlay, readTextFile, writeTextFile, appHome, layouts,
   nextCommand, notify, machines } from "herdr";
 import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto } from "./layout.js";
-import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot } from "./model.js";
+import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot, columnasDe } from "./model.js";
 import { leerFichas, historial, listarHistorial, prDeRama, pedido, avancePlan, expandir, contexto } from "./read.js";
 
 const MOD = "hq-sidebar";
@@ -157,12 +157,9 @@ export default class HqSidebar extends View {
   }
 
   clickProyecto(p, cx) {
-    if (!p.activas.length) {
-      const s = p.pausadas[0];
-      if (s) run("agent.focus", { terminal: s.address });
-      return;
-    }
-    cx.spawn(async (cx) => { await this.entrar(p.id, p.activas.map((s) => s.address)); cx.notify(); });
+    const cols = columnasDe(p);
+    if (!cols.length) { run("space.select", { id: p.id }); return; }
+    cx.spawn(async (cx) => { await this.entrar(p.id, cols); cx.notify(); });
   }
 
   io() {
@@ -222,7 +219,7 @@ export default class HqSidebar extends View {
     let cols = vista.columnas;
     const swap = shared("hq.swap");
     if (swap && cols.includes(swap)) { cols = [swap, ...cols.filter((c) => c !== swap)]; setShared("hq.swap", null); }
-    const r = reconciliar(cols, p.activas.map((s) => s.address));
+    const r = reconciliar(cols, columnasDe(p));
     const nuevas = r ?? (cols !== vista.columnas ? cols : null);
     if (nuevas === null) return;
     if (!nuevas.length) { cx.spawn(async () => this.volver()); return; }
