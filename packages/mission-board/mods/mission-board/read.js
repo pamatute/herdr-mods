@@ -153,20 +153,16 @@ for n in nombres:
   except OSError: pass
 print(json.dumps({'ok':True,'archivos':out}))`;
 
-async function attempted(fn) {
-  try { return await fn(); } catch { return { ok: false }; }
-}
-
 export async function leerFlota(run, dir) {
-  const ex = await attempted(() => run("sh", ["-c", 'test -d "$1"', "_", dir]));
+  const ex = await attempt(() => run("sh", ["-c", 'test -d "$1"', "_", dir]));
   if (ex.code !== 0) return { existe: false, fichas: { ok: false }, temas: { ok: false } };
   const [fichas, temas] = await Promise.all([
-    attempted(async () => {
+    attempt(async () => {
       const r = await run("python3", ["-c", PY, `${dir}/fichas`], { timeout: 10_000 });
       const j = r.code === 0 ? JSON.parse(r.stdout) : null;
       return j?.ok ? { ok: true, data: Object.values(j.archivos).map(parseFicha).filter(Boolean) } : { ok: false };
     }),
-    attempted(async () => {
+    attempt(async () => {
       const r = await run("cat", [`${dir}/temas.json`]);
       return r.code === 0 && parseTemas(r.stdout) ? { ok: true, text: r.stdout } : { ok: false };
     }),

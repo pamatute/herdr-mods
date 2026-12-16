@@ -59,7 +59,7 @@ export const repoSlug = (url) => String(url ?? "").trim().match(/[:/]([^/:]+\/[^
 export function parseTemas(text) {
   try {
     const t = JSON.parse(text);
-    return Array.isArray(t) ? t : null;
+    return Array.isArray(t) ? t.filter((x) => x && typeof x === "object") : null;
   } catch {
     return null;
   }
@@ -78,7 +78,7 @@ export function columnas(ss, temas) {
 }
 
 export function vinculada(sesion, item) {
-  if (sesion.ficha?.rama === "feat/" + item.slug && sesion.repo === item.repoSlug) return true;
+  if (item.repoSlug != null && sesion.ficha?.rama === "feat/" + item.slug && sesion.repo === item.repoSlug) return true;
   return !!(sesion.cwd && item.wt && (sesion.cwd === item.wt || sesion.cwd.startsWith(item.wt.replace(/\/$/, "") + "/")));
 }
 
