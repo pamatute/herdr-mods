@@ -1,6 +1,6 @@
 # Mission Board
 
-Los planes y PRs de todos los repos abiertos en Herdr, en tablero, lista o PRs, con una ventana aparte para otro monitor.
+Los planes y PRs de todos los repos abiertos en Herdr, en las pestañas Sesiones, Planes y PRs, con una ventana aparte para otro monitor.
 
 ## Qué se ve
 
@@ -15,8 +15,8 @@ Un título con el resumen de repos, planes y PRs, un selector Sesiones, Planes y
 
 ## Atención
 
-Solo macOS. Necesita `gh` con sesión iniciada. El tablero depende de la convención de planes de superpowers, y sin ella solo funciona la vista PRs.
+Solo macOS. Necesita `gh` con sesión iniciada. El tablero depende de la convención de planes de superpowers, y sin ella solo funciona la pestaña PRs.
 
 ## Listo cuando
 
-Abrí el board con `herdr-app do mod.open --name mission-board`, pasá por las tres pestañas y abrí un PR desde la vista PRs. Tocá Desacoplar, llevá la ventana a otro monitor y cerrala con Cerrar.
+Abrí el board con `herdr-app do mod.open --name mission-board`, pasá por las tres pestañas y abrí un PR desde la pestaña PRs. Tocá Desacoplar, llevá la ventana a otro monitor y cerrala con Cerrar.
