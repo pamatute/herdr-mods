@@ -195,3 +195,24 @@ export function taskState(n, progress, task) {
   if (progress?.current === n) return "current";
   return "pending";
 }
+
+export function slugMs(slug) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(slug || "");
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null;
+}
+
+export function planMark(p, now, o) {
+  if (p.status === "done" || p.status === "archived") return { mark: null, noGh: false };
+  const { merged, any } = p.gh;
+  const noGh = merged === "unknown" || any === "unknown";
+  const hasLedger = p.ledgerDone !== null, hasPr = p.prOpenUpdatedAt !== null;
+  const ids = new Set(p.taskIds), ledger = new Set(p.ledgerDone || []);
+  const ledgerComplete = ids.size > 0 && ids.size === ledger.size && [...ids].every((n) => ledger.has(n));
+  if (merged === "yes" || (p.steps.total > 0 && p.steps.done === p.steps.total) || ledgerComplete) return { mark: "parece-hecho", noGh };
+  const times = [p.ledgerMtime, p.prOpenUpdatedAt].filter((t) => t !== null);
+  const last = times.length ? Math.max(...times) : slugMs(p.slug);
+  const age = last === null ? null : now - last;
+  if ((hasLedger || hasPr) && age !== null && age > o.idleDays * DAY) return { mark: "auditar", noGh };
+  if (!hasLedger && !hasPr && any === "no" && age !== null && age > o.staleDays * DAY) return { mark: "obsoleto", noGh };
+  return { mark: null, noGh };
+}
