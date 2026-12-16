@@ -59,3 +59,11 @@ test("keepGood conserva la última lectura buena de cada parte", () => {
   const f = keepGood(buena, { fichas: { ok: false }, temas: { ok: true, text: "[]" } });
   deepEqual(f.fichas, [1]); deepEqual(f.temas, []); equal(f.aviso, "fichas");
 });
+test("vinculada no une por rama si no hay repo", () => {
+  const ss = montar([ag("a", "idle", "/x")], [ficha({ terminal: "a", rama: "feat/x", repo: null })]);
+  equal(vinculada(ss[0], { slug: "x", repoSlug: null }), false);
+  equal(vinculada(ss[0], { slug: "x", repoSlug: null, wt: "/x" }), true);
+});
+test("parseTemas descarta lo que no es objeto", () => {
+  deepEqual(parseTemas('[null, 1, {"slug":"a","nombre":"A","estado":"activo"}]'), [{ slug: "a", nombre: "A", estado: "activo" }]);
+});
