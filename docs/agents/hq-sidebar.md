@@ -1,0 +1,41 @@
+# hq-sidebar
+
+Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec es `ai_docs/specs/hq-sidebar.md`.
+
+## Archivos
+
+| Archivo | Qué hace |
+|---|---|
+| `main.js` | La vista. La copia sin props `header`, `mini` ni `historial` es la coordinadora: lee, publica `setAgentOrder`, `space.colors` y `hq.snapshot`, y dibuja. Con `historial` dibuja el overlay del historial |
+| `model.js` | Funciones puras: validar fichas, unir fichas con agentes, te necesitan, pausa, proyectos, orden, colores faltantes y snapshot |
+| `read.js` | Lecturas con un `run(command, args, opts)` inyectado, la firma de `exec`. Fichas e historial por un `python3` fijo que devuelve una sola línea JSON, PR por rama, avance del plan y contexto |
+| `layout.js` | Armado y reconciliación del layout `hq-proyecto`, y `escribirProyecto`, la única escritura de ese archivo, con hash guardado y `writeTextFile` condicional |
+| `model.test.mjs`, `read.test.mjs`, `layout.test.mjs` | Tests. `read.test.mjs` corre también contra `execFile` real |
+
+## Estado
+
+- En memoria: fichas, caché del historial por mtime, caché de PRs por `repo#rama`, y los grupos "en pausa" abiertos.
+- `shared("hq.snapshot")`: lo que leen las cabeceras de la vista de proyecto. `localStorage` es por mod y props, así que las cabeceras no ven el de la coordinadora.
+- `shared("space.colors")`: solo se agregan colores a spaces locales que no tienen. Nunca se borran entradas, porque pueden ser de otras máquinas.
+
+## Vista de proyecto
+
+- Un click en un proyecto con sesiones activas escribe `layouts/hq-proyecto.json` (copia del layout de origen con `main` reemplazado) y hace `layout.switch`. El layout de la persona nunca se toca.
+- `localStorage` de la coordinadora: `hq.origen` (nunca `hq-proyecto`), `hq.vista` (`{ space, columnas, ts }`) y `hq.hash`. Origen y vista se guardan recién después de escribir bien, y se reponen si el switch falla.
+- La coordinadora del layout `hq-proyecto` espera `machines()` en `ready`, reconcilia las columnas con las sesiones vivas y vuelve al origen si la vista o el space ya no existen.
+- Cabeceras (`header`) y minis (`mini`) dibujan desde `hq.snapshot`. Una mini pide el intercambio con `setShared("hq.swap", addr)`. ✕ Volver y el comando `hq-sidebar.volver` vuelven al origen.
+- Si `hq-proyecto.json` no tiene el hash guardado, no se pisa y aparece un aviso.
+
+## Ritmo
+
+- Cada 3 s compara una firma de `agents()` y `spaces()` y, si cambió, recalcula.
+- Cada 15 s relee fichas y vuelve a pedir el `watchFolder` si se cayó. `watchFolder` también relee.
+- Cada 60 s consulta PRs, planes y contexto, solo de las sesiones con ficha.
+
+## Comportamiento a conservar
+
+- **Efectos solo fuera de `check`.** `herdr-app check` corre `init()` de verdad, así que todo `setShared`, `setAgentOrder` y `exec` va detrás de `checking()`.
+- **Rutas como argumentos.** Nunca interpolar rutas en un `sh -c`. Las carpetas pueden tener espacios y apóstrofes.
+- **Fichas multilínea.** Las fichas se escriben indentadas. Leerlas por línea las corta, por eso el `python3` devuelve todo en un JSON.
+- **La ficha de una terminal es la de `creada` más nueva.** Una sesión vieja que se sigue actualizando no tapa a la nueva.
+- **Una sesión con `espera` nunca va a pausa.**

@@ -8,3 +8,7 @@ jsconfig.json
 
 # Ajustes de agentes de código
 /.claude/
+
+# Specs, planes y mockups locales
+ai_docs/
+.superpowers/
