@@ -34,46 +34,48 @@ export class PlanWindow {
     this.track.add(cx.spawn(async () => { this.mainHome = (await readTextFile(appHome() + "/main-home"))?.trim() || null; }));
   }
 
-  dispose() { this.alive = false; this.track.dispose(); }
+  dispose() { this.alive = false; this.track.dispose(); this.handle.release(); }
 
   follow(dir, cx) {
-    this.track.add(cx.spawn(async (cx) => {
+    let task;
+    task = this.track.add(cx.spawn(async (cx) => {
       try {
         while (this.alive) {
           const w = this.track.add(watchFolder(dir));
-          await w;
-          this.track.drop(w);
+          try { await w; } finally { this.track.drop(w); }
           if (this.alive) this.load(cx);
         }
-      } catch { /* la carpeta ya no está */ }
+      } catch { /* la carpeta ya no está */ } finally { this.track.drop(task); }
     }));
   }
 
   load(cx) {
     const gen = this.track.next();
-    const task = this.track.add(cx.spawn(async (cx) => {
-      await cx.sleep(0);
-      const text = await readTextFile(this.p.path);
-      if (!this.track.current(gen)) return;
-      if (text !== null) this.sections = parsePlan(text);
-      if (this.p.ledgerDir) {
-        const led = await readTextFile(this.p.ledgerDir + "/progress.md");
+    let task;
+    task = this.track.add(cx.spawn(async (cx) => {
+      try {
+        await cx.sleep(0);
+        const text = await readTextFile(this.p.path);
         if (!this.track.current(gen)) return;
-        if (led !== null) { this.ledger = ledgerByTask(led); this.progress = parseLedger(led); }
-        const st = await exec("sh", ["-c", 'stat -f "%m %N" "$1"/task-*.md 2>/dev/null', "_", this.p.ledgerDir]).catch(() => null);
+        if (text !== null) this.sections = parsePlan(text);
+        if (this.p.ledgerDir) {
+          const led = await readTextFile(this.p.ledgerDir + "/progress.md");
+          if (!this.track.current(gen)) return;
+          if (led !== null) { this.ledger = ledgerByTask(led); this.progress = parseLedger(led); }
+          const st = await exec("sh", ["-c", 'stat -f "%m %N" "$1"/task-*.md 2>/dev/null', "_", this.p.ledgerDir]).catch(() => null);
+          if (!this.track.current(gen)) return;
+          if (st?.code === 0) this.times = taskTimes(st.stdout);
+        }
+        this.linked = await linkedCwds(this.p.slug, this.candidates(), (c, a) => exec(c, a, { timeout: 20000 }));
         if (!this.track.current(gen)) return;
-        if (st?.code === 0) this.times = taskTimes(st.stdout);
-      }
-      this.linked = await linkedCwds(this.p.slug, this.candidates(), (c, a) => exec(c, a, { timeout: 20000 }));
-      if (!this.track.current(gen)) return;
-      this.loadedAt = Date.now();
-      if (!this.selected || !this.sections.some((s) => s.id === this.selected)) {
-        const cur = this.progress?.current;
-        this.selected = (cur !== null && cur !== undefined && this.sections.some((s) => s.id === `task-${cur}`))
-          ? `task-${cur}` : this.sections[0]?.id ?? null;
-      }
-      cx.notify();
-      this.track.drop(task);
+        this.loadedAt = Date.now();
+        if (!this.selected || !this.sections.some((s) => s.id === this.selected)) {
+          const cur = this.progress?.current;
+          this.selected = (cur !== null && cur !== undefined && this.sections.some((s) => s.id === `task-${cur}`))
+            ? `task-${cur}` : this.sections[0]?.id ?? null;
+        }
+        cx.notify();
+      } finally { this.track.drop(task); }
     }));
   }
 
@@ -252,6 +254,6 @@ export class PlanWindow {
         .child(this.nav(t))
         .child(this.content(t)))
       .child(div().flex_none().px(20).py(6).border_t(1).border_color(t.border).text_size(10).text_color(t.dim)
-        .child("↑ ↓ para moverte entre secciones  ·  Esc cierra  ·  se actualiza solo cuando cambia el plan o el ledger"));
+        .child(`↑ ↓ para moverte entre secciones  ·  ${this.onClose ? "Esc cierra con el foco en el plan" : "Esc cierra"}  ·  se actualiza solo cuando cambia el plan o el ledger`));
   }
 }
