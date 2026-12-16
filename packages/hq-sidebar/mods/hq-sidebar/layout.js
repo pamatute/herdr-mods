@@ -65,3 +65,9 @@ export async function escribirProyecto({ leer, escribir, hashGuardado, guardarHa
 export const columnasVivas = (p, modo) => (modo === "todas" ? [...p.activas, ...p.pausadas] : p.activas).map((s) => s.address);
 
 export const debeReintentar = (rechazado, columnas) => rechazado !== columnas.join(",");
+
+// "space/tab" activos, para salir de la vista de proyecto cuando se elige otra tab o space.
+export const pestanaActiva = (sp) => {
+  const s = sp.find((x) => x.active);
+  return s ? `${s.id}/${s.tabs?.find((t) => t.active)?.id ?? ""}` : null;
+};

@@ -5,7 +5,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { exec, run, theme, watchFolder, checking, props, home, agents, terminals, spaces,
   shared, setShared, setAgentOrder, openOverlay, readTextFile, writeTextFile, appHome, layouts,
   nextCommand, notify, machines } from "herdr";
-import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto, columnasVivas, debeReintentar } from "./layout.js";
+import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto, columnasVivas, debeReintentar, pestanaActiva } from "./layout.js";
 import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot, columnasDe } from "./model.js";
 import { leerFichas, historial, listarHistorial, prDeRama, pedido, avancePlan, expandir, contexto } from "./read.js";
 
@@ -48,13 +48,13 @@ export default class HqSidebar extends View {
       this.vigilar(`${flota}/fichas`, cx); this.vigilar(`${flota}/cerradas`, cx);
     });
     cx.timer.every(FICHAS_CADA, (cx) => { const { flota } = conf(); this.vigilar(`${flota}/fichas`, cx); this.vigilar(`${flota}/cerradas`, cx); });
-    cx.timer.every(3_000, (cx) => { if (this.firmaCambio()) { this.collect(cx); cx.notify(); } });
+    cx.timer.every(1_000, (cx) => { if (this.firmaCambio()) { this.collect(cx); cx.notify(); } });
     cx.timer.every(FICHAS_CADA, (cx) => cx.spawn(async (cx) => { await this.leerFichas(); this.collect(cx); cx.notify(); }));
     cx.timer.every(LENTO_CADA, (cx) => cx.spawn(async (cx) => { await this.lento(); this.collect(cx); cx.notify(); }));
   }
 
   firmaCambio() {
-    const f = JSON.stringify([agents().map((a) => [a.address, a.status, a.since]), spaces().map((s) => s.id), shared("hq.swap") ?? null]);
+    const f = JSON.stringify([agents().map((a) => [a.address, a.status, a.since]), spaces().map((s) => s.id), pestanaActiva(spaces()), shared("hq.swap") ?? null]);
     if (f === this.firma) return false;
     this.firma = f;
     return true;
@@ -170,7 +170,11 @@ export default class HqSidebar extends View {
   clickProyecto(p, cx) {
     const cols = columnasDe(p);
     if (!cols.length) { run("space.select", { id: p.id }); return; }
-    cx.spawn(async (cx) => { await this.entrar(p.id, cols, p.activas.length ? "activas" : "todas"); cx.notify(); });
+    // Primero el space, así la barra de tabs muestra las del proyecto.
+    cx.spawn(async (cx) => {
+      try { await run("space.select", { id: p.id }); } catch { /* space cerrado */ }
+      await this.entrar(p.id, cols, p.activas.length ? "activas" : "todas"); cx.notify();
+    });
   }
 
   io() {
@@ -228,6 +232,10 @@ export default class HqSidebar extends View {
     if (!this.leido || machines().find((m) => m.name === null)?.layout !== "ready" || this.reconciliando) return;
     const p = vista && proys.find((x) => x.id === vista.space);
     if (!vista || !p) { cx.spawn(async () => this.volver()); return; }
+    // Elegir otra tab o space sale de la vista, sin botón de volver.
+    const activa = pestanaActiva(spaces());
+    if (!vista.pestana) { ponerS("vista", { ...vista, pestana: activa }); return; }
+    if (activa !== vista.pestana) { cx.spawn(async () => this.volver()); return; }
     let cols = vista.columnas;
     const swap = shared("hq.swap");
     if (swap && cols.includes(swap)) { cols = [swap, ...cols.filter((c) => c !== swap)]; setShared("hq.swap", null); }
@@ -295,9 +303,7 @@ export default class HqSidebar extends View {
       .child(h_flex().gap(7).items_center()
         .child(div().size(8).rounded(4).flex_none().bg(this.colorEstado(s, t)))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(s.titulo))
-        .child(ctx == null ? div() : div().text_size(10.5).text_color(ctx > 80 ? t.blocked : ctx > 50 ? t.ansi3 : t.ansi2).child(`${ctx}%`))
-        .child(div().id(`volver-${addr}`).px(6).rounded(4).cursor_pointer().hover((x) => x.bg(t.hover)).text_size(11).text_color(t.muted)
-          .on_click(() => run("hq-sidebar.volver")).child("✕ Volver")))
+        .child(ctx == null ? div() : div().text_size(10.5).text_color(ctx > 80 ? t.blocked : ctx > 50 ? t.ansi3 : t.ansi2).child(`${ctx}%`)))
       .child(div().truncate().text_size(11).text_color(t.muted).child(s.ficha?.espera?.motivo || s.ficha?.ahora || ""))
       .child(h_flex().gap(5).children(etiquetas.map(chip)))
       .child(plan ? h_flex().h(3).gap(2).children(Array.from({ length: plan.total }, (_, i) =>
