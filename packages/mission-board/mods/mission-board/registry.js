@@ -76,4 +76,9 @@ export async function launchAction({ read, write, launch }, req, now, id) {
   try { await writeOp(read, write, (r) => complete(r, entry)); return { entry }; } catch { return { entry, pending: true }; }
 }
 
+export function pickSpace(spaces, main, spaceRepo = {}) {
+  const local = spaces.filter((s) => s.machine === null);
+  return local.find((s) => s.folder === main) ?? local.find((s) => spaceRepo[s.id] === main) ?? null;
+}
+
 export const fillPrompt = (tpl, { repo, planes }) => tpl.replace(/\{repo\}|\{planes\}/g, (m) => (m === "{repo}" ? repo : planes.join(", ")));

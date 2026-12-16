@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseRegistry, reserve, complete, drop, reconcile, writeOp, fillPrompt, recoverCorrupt, pendingRetry, launchAction } from "./registry.js";
+import { parseRegistry, reserve, complete, drop, reconcile, writeOp, fillPrompt, recoverCorrupt, pendingRetry, launchAction, pickSpace } from "./registry.js";
 
 const req = { tipo: "audit", checkout: "/r/a", planes: ["p1", "p2"] };
 const NOW = 1_000_000;
 
-// Archivo en memoria con escritura condicional, como writeTextFile.
 function memFile(text = null) {
   const f = {
     text,
@@ -159,4 +158,16 @@ test("recoverCorrupt concurrente no pisa la reserva que escribió la primera", a
 test("fillPrompt reemplaza repo y planes", () => {
   assert.equal(fillPrompt("{repo}: {planes} ({repo})", { repo: "/r/a", planes: ["p1 (auditar)", "p2"] }),
     "/r/a: p1 (auditar), p2 (/r/a)");
+});
+
+test("pickSpace: el checkout exacto gana, después el mismo repo, si no null", () => {
+  const sp = [
+    { id: "wt", machine: null, folder: "/r/a/.claude/worktrees/x" },
+    { id: "rem", machine: "vps", folder: "/r/a" },
+    { id: "main", machine: null, folder: "/r/a" },
+    { id: "other", machine: null, folder: "/r/b" },
+  ];
+  assert.equal(pickSpace(sp, "/r/a", { wt: "/r/a", main: "/r/a", other: "/r/b" }).id, "main");
+  assert.equal(pickSpace(sp.filter((s) => s.id !== "main"), "/r/a", { wt: "/r/a" }).id, "wt");
+  assert.equal(pickSpace(sp, "/r/c", { wt: "/r/a" }), null);
 });
