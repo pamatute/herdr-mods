@@ -36,8 +36,11 @@ const sinEtiquetas = (x) => String(x).replace(/<[^>]*>/g, "").trim();
 
 export const columnasDe = (p) => (p.activas.length ? p.activas : p.pausadas).map((s) => s.address);
 
-export function sesiones({ agents, terminals, spaces, fichas, host }) {
-  const locales = new Set(spaces.filter((s) => s.machine == null).map((s) => s.id));
+// Spaces de esta computadora y de las máquinas que van como proyectos.
+const visible = (sp, maquinas) => sp.machine == null || maquinas.includes(sp.machine);
+
+export function sesiones({ agents, terminals, spaces, fichas, host, maquinas = [] }) {
+  const locales = new Set(spaces.filter((s) => visible(s, maquinas)).map((s) => s.id));
   const terms = new Map(terminals.map((t) => [t.address, t]));
   const h = normHost(host);
   const out = [];
@@ -72,11 +75,11 @@ export function enPausa(s, now, horas) {
   return act !== null && now - act > horas * 3600_000;
 }
 
-export function proyectos(ss, spaces, now, horas) {
-  return spaces.filter((s) => s.machine == null).map((sp) => {
+export function proyectos(ss, spaces, now, horas, maquinas = []) {
+  return spaces.filter((s) => visible(s, maquinas)).map((sp) => {
     const mias = ss.filter((s) => s.space === sp.id);
     return {
-      id: sp.id, nombre: sp.name, color: sp.color ?? null,
+      id: sp.id, nombre: sp.name, color: sp.color ?? null, maquina: sp.machine ?? null,
       activas: mias.filter((s) => !enPausa(s, now, horas)),
       pausadas: mias.filter((s) => enPausa(s, now, horas)),
     };
@@ -113,4 +116,20 @@ export function snapshot(o) {
     sesiones: [], proyectos: [], necesitan: [], prs: {}, pedidos: {}, planes: {}, contexto: {}, ts: Date.now(),
     ...Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)),
   };
+}
+
+// Máquinas remotas que no van como proyectos: se muestran como servidores, con su estado.
+export const servidores = (ms, maquinas) => ms.filter((m) => m.name != null && !maquinas.includes(m.name))
+  .map((m) => ({ nombre: m.name, conectada: m.layout === "ready" }));
+
+export function resumenPlegado(p) {
+  const a = p.activas.length, z = p.pausadas.length;
+  return [a ? String(a) : "", z ? `${z} en pausa` : ""].filter(Boolean).join(" · ");
+}
+
+// Posición (1 = primera) para space.move al soltar `drag` sobre `over`.
+export function destinoMover(sps, drag, over) {
+  if (drag === over) return null;
+  const i = sps.findIndex((s) => s.id === over);
+  return i < 0 ? null : i + 1;
 }

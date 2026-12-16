@@ -10,7 +10,7 @@ Una barra lateral para trabajar con muchas sesiones de agentes a la vez. Reempla
 
 ## Vista de proyecto
 
-Un click en un proyecto abre su space y pone todas sus sesiones activas lado a lado, cada una con una cabecera: estado, qué hace, en qué anda o qué espera, el pedido `PD-n`, el PR, el avance del plan y el contexto usado. Con cmd+click en sesiones, de cualquier proyecto, armás la misma vista con las que elijas, y otro cmd+click en una elegida la saca. Elegir otra tab, otro space o una sesión vuelve a tu layout, igual que "HQ: volver al layout anterior" en la paleta. Tu layout no se modifica: la vista usa uno aparte, `hq-proyecto`.
+Un click en un proyecto abre su space y pone todas sus sesiones activas lado a lado, cada una con una cabecera: estado, qué hace, en qué anda o qué espera, el pedido `PD-n`, el PR, el avance del plan y el contexto usado. Los proyectos se reordenan arrastrándolos (usa `space.move`, así el orden queda en Herdr) y se pliegan con la flecha de la izquierda, que deja una línea con el conteo de activas y en pausa. La prop `maquinas_proyectos` (lista de nombres de máquina) muestra los spaces de esas máquinas como proyectos, bajo una cabecera con su estado. Las demás máquinas remotas van en Servidores, con su estado, CPU y RAM de machine-stats, y un click abre su space o uno nuevo. Con cmd+click en sesiones, de cualquier proyecto, armás la misma vista con las que elijas, y otro cmd+click en una elegida la saca. Elegir otra tab, otro space o una sesión vuelve a tu layout, igual que "HQ: volver al layout anterior" en la paleta. Tu layout no se modifica: la vista usa uno aparte, `hq-proyecto`.
 
 ## Colores
 
