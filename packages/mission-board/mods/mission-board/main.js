@@ -76,6 +76,7 @@ async function discoverRepos() {
 
 export default class MissionBoard extends View {
   init(_props, cx) {
+    this.cx = cx; this.side = null;
     if (props()?.plan) { this.planWin = new PlanWindow(props().plan, cx); return; }
     this.detached = !!props()?.detached;
     this.repos = {}; this.prs = {}; this.watched = new Set();
@@ -239,15 +240,38 @@ export default class MissionBoard extends View {
   }
 
   // La ventana del plan, una sola: abrir otro plan la reemplaza en el mismo lugar.
-  openPlan(c) {
-    const t = theme(), pr = c.pr;
-    openOverlay({ mod: MOD, kind: "window", key: "mission-board-plan", width: 0.82, height: 0.86,
-      props: { plan: { repo: c.repo, slug: c.slug, title: c.title, path: c.planPath, wt: c.wt, main: c.main, ledgerDir: c.ledgerDir,
-        ledgerMtime: c.ledgerMtime, repoColor: this.repoColor(c.repo, t),
-        pr: pr ? { number: pr.number, url: pr.url, checks: pr.checks, isDraft: pr.isDraft, state: pr.state } : null } } });
+  sidePlan(c) {
+    const pr = c.pr;
+    return { repo: c.repo, slug: c.slug, title: c.title, path: c.planPath, wt: c.wt, main: c.main, ledgerDir: c.ledgerDir,
+      ledgerMtime: c.ledgerMtime, repoColor: this.repoColor(c.repo, theme()),
+      pr: pr ? { number: pr.number, url: pr.url, checks: pr.checks, isDraft: pr.isDraft, state: pr.state } : null };
   }
 
-  click(c) { c.planPath ? this.openPlan(c) : this.open(c); }
+  openPlan(c) {
+    openOverlay({ mod: MOD, kind: "window", key: "mission-board-plan", width: 0.82, height: 0.86, props: { plan: this.sidePlan(c) } });
+  }
+
+  // El plan en una columna a la derecha del board. Abrir otro reemplaza al anterior y libera sus recursos.
+  openSide(c) {
+    this.side?.dispose();
+    this.sideCard = c;
+    this.side = new PlanWindow(this.sidePlan(c), this.cx, { onClose: () => this.closeSide(), onDetach: () => this.detachSide() });
+    this.cx.notify();
+  }
+
+  closeSide() {
+    this.side?.dispose();
+    this.side = null; this.sideCard = null;
+    this.cx.notify();
+  }
+
+  detachSide() {
+    const c = this.sideCard;
+    this.closeSide();
+    if (c) this.openPlan(c);
+  }
+
+  click(c) { c.planPath ? this.openSide(c) : this.open(c); }
 
   // Al agente: el bloqueado primero.
   goAgent(c) { if (c.agents?.length) run("agent.focus", { terminal: c.agents[0].address }); }
@@ -491,6 +515,9 @@ export default class MissionBoard extends View {
           .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_click(() => this.closeDetached()).child("✕ Cerrar"))))
       .when(!!probs, (e) => e.child(probs))
-      .child(this.view === "prs" ? this.prsView(t, now) : this.view === "list" ? this.listView(cards, t, now) : this.boardView(cards, t, now));
+      .child(h_flex().flex_1().min_h(0)
+        .child(v_flex().flex_1().min_w(0).min_h(0).h_full()
+          .child(this.view === "prs" ? this.prsView(t, now) : this.view === "list" ? this.listView(cards, t, now) : this.boardView(cards, t, now)))
+        .when(!!this.side, (e) => e.child(div().flex_none().w("55%").h_full().min_h(0).border_l(1).border_color(t.border).child(this.side.render(cx)))));
   }
 }
