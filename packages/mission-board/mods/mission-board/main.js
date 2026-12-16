@@ -2,17 +2,18 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, terminals, agents, exec, run, theme, watchFolder, checking, layout, props, appHome, home,
-  readTextFile, openOverlay, window as app } from "herdr";
+  readTextFile, writeTextFile, machines, openOverlay, window as app } from "herdr";
 import { countTasks, parseLedger, planStatus, slugOf, prIndex, mergePlans, pickPane, cardState, looseBlocked, toClean,
   planTitle, planDate, prBucket, parsePlan, taskState, planMark, migrateView, needsGh } from "./model.js";
 import { PlanWindow } from "./plan.js";
 import { readRepo, readPrs, readMerged, candidatePrs, leerFlota, linkedCwds } from "./read.js";
 import { sesiones, columnas, vinculada, sinSesion, keepGood } from "./sessions.js";
+import { complete, reconcile, writeOp, fillPrompt, recoverCorrupt, pendingRetry, launchAction } from "./registry.js";
 
 const COLS = [["needs", "Te necesita"], ["merge", "Para mergear"], ["working", "Trabajando"],
   ["paused", "Pausado"], ["planned", "Planificado"], ["done", "Hecho"], ["review", "Para revisar"]];
 const VIEW_KEY = "mission-board.view", PLANS_KEY = "mission-board.plansView";
-const MARKS = { "parece-hecho": ["parece hecho", "done"], auditar: ["auditar", "ansi3"], obsoleto: ["¿obsoleto?", "dim"] };
+const MARKS = { "parece-hecho": ["parece hecho", "done"], auditar: ["auditar", "ansi3"], obsoleto: ["¿obsoleto?", "dim"], auditando: ["auditando", "working"] };
 const STATUS = { working: "trabajando", blocked: "te necesita", error: "con error", idle: "en espera", done: "terminó" };
 // Segunda ventana de Herdr con su propio home y un layout que solo tiene el board. Comparte
 // herdr-core, así que ve los mismos spaces y terminales, y se puede llevar a otro monitor.
@@ -44,7 +45,8 @@ const runner = (cmd, args, opts) => exec(cmd, args, { cwd: opts?.cwd, timeout: o
 const expandir = (p, h) => (p === "~" || p?.startsWith("~/") ? h + p.slice(1) : p);
 const conf = () => {
   const p = props() ?? {};
-  return { flota: expandir(p.flota || "~/.local/share/flota", home()), staleDays: Number(p.staleDays ?? 30), idleDays: Number(p.idleDays ?? 14) };
+  return { flota: expandir(p.flota || "~/.local/share/flota", home()), staleDays: Number(p.staleDays ?? 30), idleDays: Number(p.idleDays ?? 14),
+    auditPrompt: p.auditPrompt || null };
 };
 const fresh = (c, now) => !!c && now - c.at < (c.any === "unknown" || c.merged === "unknown" ? CAND_RETRY : CAND_FRESH);
 const checkboxes = (text) => ({ total: (text.match(/^[ \t]*- \[[ xX]\]/gm) || []).length, done: (text.match(/^[ \t]*- \[[xX]\]/gm) || []).length });
@@ -102,6 +104,8 @@ export default class MissionBoard extends View {
     this.plansView = legacy || localStorage.getItem(PLANS_KEY) || "board";
     this.collapsed = new Set(["planned", "draft"]);
     this.me = null;
+    this.reg = { entries: [] }; this.pending = []; this.live = new Map(); this.auditing = new Set();
+    this.marked = {}; this.auditUi = {}; this.homeReady = false;
     if (checking()) return;
     if (legacy) { this.stored = "plans"; localStorage.setItem(VIEW_KEY, "plans"); localStorage.setItem(PLANS_KEY, legacy); }
     cx.spawn(async (cx) => {
@@ -112,6 +116,7 @@ export default class MissionBoard extends View {
       const r = await exec("hostname", [], { timeout: 5000 }).catch(() => null);
       this.host = r?.code === 0 ? r.stdout.trim() : "";
       this.mainHome = (await readTextFile(appHome() + "/main-home").catch(() => null))?.trim() || null;
+      this.homeReady = true;
       this.collectSess(); cx.notify();
     });
     this.lastRepos = 0; this.lastPrs = 0; this.lastFlota = 0;
@@ -134,6 +139,75 @@ export default class MissionBoard extends View {
     if (back || now - this.lastFlota >= REPOS_EVERY) { this.lastFlota = now; this.readFlota(cx); this.askCand(cx); }
     const firma = JSON.stringify(agents().map((a) => [a.address, a.status, a.space]));
     if (firma !== this.firma) { this.firma = firma; this.collectSess(); cx.notify(); }
+    this.syncReg(cx);
+  }
+
+  regIo() {
+    const home = this.mainHome ?? appHome(), path = home + "/mission-board-actions.json";
+    return { home, read: () => readTextFile(path), write: (text, expected) => writeTextFile(path, text, expected),
+      backup: (text) => writeTextFile(home + "/mission-board-actions.corrupt.json", text, null) };
+  }
+
+  syncReg(cx) {
+    if (!this.homeReady || this.regBusy) return;
+    this.regBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const io = this.regIo();
+        await recoverCorrupt(io.read, io.write, io.backup);
+        const tried = this.pending;
+        const left = await pendingRetry(tried, (e) => writeOp(io.read, io.write, (r) => complete(r, e)));
+        this.pending = this.pending.filter((e) => !tried.includes(e) || left.includes(e));
+        const ready = machines().find((m) => m.name === null)?.layout === "ready", terms = terminals();
+        this.reg = (await writeOp(io.read, io.write, (r) => reconcile(r, terms, ready, Date.now()))).reg;
+        this.liveAudits(); cx.notify();
+      } catch {} finally { this.regBusy = false; }
+    });
+  }
+
+  liveAudits() {
+    const live = new Map(), auditing = new Set();
+    for (const e of [...this.reg.entries, ...this.pending]) {
+      if (e.tipo !== "audit") continue;
+      live.set(e.checkout, e);
+      for (const s of e.planes ?? []) auditing.add(`${e.checkout}:${s}`);
+    }
+    this.live = live; this.auditing = auditing;
+  }
+
+  audit(main, cx) {
+    const ui = (this.auditUi[main] ??= {});
+    if (ui.busy || !this.homeReady) return;
+    const live = this.live.get(main);
+    if (live) { if (live.terminal) this.focusAgent(live.terminal); return; }
+    const marked = this.marked[main] ?? [], tpl = conf().auditPrompt;
+    if (!marked.length || !tpl) return;
+    ui.busy = true; ui.msg = null; cx.notify();
+    const io = this.regIo(), repo = base(main);
+    const space = spaces().find((s) => s.machine === null && inside(s.folder, main));
+    const prompt = fillPrompt(tpl, { repo: main, planes: marked.map((m) => `${m.slug} (${MARKS[m.mark][0]})`) });
+    const launch = async () => {
+      const r = await exec("env", [`HERDR_APP_HOME=${io.home}`, "herdr-app", "do", "tab.new", ...(space ? ["--space", space.id] : []),
+        "--name", `auditoría ${repo}`, "--folder", main, "--argv", '["claude"]', "--task", prompt, "--focus", "false"], { timeout: 30000 });
+      let out = null;
+      try { out = JSON.parse(r.stdout); } catch {}
+      if (r.code !== 0 || !out?.terminal) throw new Error(out?.error || r.stderr?.trim() || "no se pudo abrir la pestaña");
+      return out;
+    };
+    cx.spawn(async (cx) => {
+      try {
+        await recoverCorrupt(io.read, io.write, io.backup);
+        const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const r = await launchAction({ read: io.read, write: io.write, launch },
+          { tipo: "audit", checkout: main, planes: marked.map((m) => m.slug) }, Date.now(), id);
+        if (r.conflict) { this.reg = complete(this.reg, r.conflict); if (r.conflict.terminal) this.focusAgent(r.conflict.terminal); }
+        else if (r.error) ui.msg = String(r.error?.message || r.error);
+        else if (r.pending) this.pending.push(r.entry);
+        else this.reg = complete(this.reg, r.entry);
+        this.liveAudits();
+      } catch (e) { ui.msg = String(e?.message || e); }
+      finally { ui.busy = false; cx.notify(); }
+    });
   }
 
   tab() { return migrateView(this.stored, this.flotaExiste).view; }
@@ -238,7 +312,7 @@ export default class MissionBoard extends View {
 
   // Lo pesado (regex sobre planes y PRs) corre cuando cambian los datos, no en cada render.
   collect() {
-    const items = [], headers = [], planDirs = [], queue = [], now = Date.now(), o = conf();
+    const items = [], headers = [], planDirs = [], queue = [], marked = {}, now = Date.now(), o = conf();
     for (const [main, cache] of Object.entries(this.repos)) {
       const wts = cache.worktrees.data || [], cos = cache.checkouts.data || {}, prE = this.prs[main], mE = this.merged[main];
       const seen = new Set();
@@ -269,6 +343,7 @@ export default class MissionBoard extends View {
           ({ mark, noGh } = planMark({ ...input, gh: { merged, any } }, now, o));
           if (needsGh({ status, listsMerged, localDone, mergedFull, candidate }) && !fresh(c, now)) queue.push({ main, slug: plan.slug });
         }
+        if (mark) (marked[main] ??= []).push({ slug: plan.slug, mark });
         items.push({
           repo: base(main), main, slug: plan.slug, wt, prs: mine, pr: mine[0], repoSlug: cache.repoSlug ?? null, mark, noGh,
           title: plan.text ? planTitle(plan.text, plan.slug) : mine[0]?.title || planTitle(null, plan.slug),
@@ -287,7 +362,7 @@ export default class MissionBoard extends View {
         unknown: [cache.worktrees, cache.checkouts, prE, mE].filter((e) => e && e.data === null).map((e) => e.err),
         loading: !prE, incomplete: !!prE?.data?.incomplete });
     }
-    this.items = items; this.headers = headers; this.planDirs = planDirs; this.candQueue = queue;
+    this.items = items; this.headers = headers; this.planDirs = planDirs; this.candQueue = queue; this.marked = marked;
     this.collectSess();
   }
 
@@ -443,7 +518,7 @@ export default class MissionBoard extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(c.repo))
         .when(!!c.pr, (e) => e.child(this.prLink(c, t))))
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child(c.title))
-      .when(!!c.mark || c.noGh, (e) => e.child(this.marks(c, t)))
+      .when(!!this.markOf(c) || c.noGh, (e) => e.child(this.marks(c, t)))
       .when(segs, (e) => e.child(h_flex().gap(2).w_full().children(c.tasks.map((x) => {
         const st = taskState(x.n, p, x);
         return div().flex_1().h(4).rounded(2).bg(st === "done" ? (c.state === "paused" ? t.muted : color) : st === "current" ? t.working : t.raised);
@@ -517,7 +592,7 @@ export default class MissionBoard extends View {
       .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(c.title))
       .when(!!p && p.total > 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(`${p.done.length}/${p.total}`)))
       .when(!p && !!c.date, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).child(c.date)))
-      .when(!!c.mark, (e) => e.child(this.markChip(c.mark, t)))
+      .when(!!this.markOf(c), (e) => e.child(this.markChip(this.markOf(c), t)))
       .when(!!c.pr, (e) => e.child(this.prLink(c, t)));
   }
 
@@ -542,9 +617,12 @@ export default class MissionBoard extends View {
     return div().flex_none().px(6).rounded(4).border_1().border_color(t[color]).text_size(11).text_color(t[color]).child(label);
   }
 
+  markOf(c) { return this.auditing.has(`${c.main}:${c.slug}`) ? "auditando" : c.mark; }
+
   marks(c, t) {
+    const m = this.markOf(c);
     return h_flex().gap(6).items_center()
-      .when(!!c.mark, (e) => e.child(this.markChip(c.mark, t)))
+      .when(!!m, (e) => e.child(this.markChip(m, t)))
       .when(c.noGh, (e) => e.child(div().text_size(11).text_color(t.dim).child("sin datos de GitHub")));
   }
 
@@ -602,6 +680,33 @@ export default class MissionBoard extends View {
       .child(div().id("sessions-scroll").flex_1().min_h(0).overflow_scrollbar()
         .child(all.length ? h_flex().items_start().gap(14).p(12).children(all)
           : div().p(12).text_size(12).text_color(t.dim).child("No hay sesiones vivas")));
+  }
+
+  auditBar(t) {
+    if (!conf().auditPrompt) return null;
+    const repos = Object.keys(this.repos).filter((m) => this.marked[m]?.length || this.live.has(m));
+    if (!repos.length) return null;
+    return h_flex().flex_none().flex_wrap().gap(6).px(14).py(6).border_b(1).border_color(t.border)
+      .children(repos.map((m) => this.auditButton(m, t)));
+  }
+
+  auditButton(main, t) {
+    const ui = this.auditUi[main] ?? {}, live = this.live.get(main), n = this.marked[main]?.length ?? 0;
+    const label = this.pending.some((e) => e.checkout === main) ? "auditoría sin registrar"
+      : live ? (live.terminal ? "auditando →" : "lanzando") : ui.busy ? "lanzando" : `Auditar ${n} plan${n === 1 ? "" : "es"}`;
+    return h_flex().id(`audit-${main}`).flex_none().gap(6).items_center().px(8).py(3).rounded(5).bg(t.raised)
+      .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => this.audit(main, cx))
+      .child(this.dot(this.repoColor(base(main), t), 6))
+      .child(div().child(base(main)))
+      .child(div().text_color(live ? t.working : t.foreground).child(label))
+      .when(!!ui.msg, (e) => e.child(div().max_w(320).truncate().text_color(t.blocked).child(ui.msg)));
+  }
+
+  plansTab(cards, t, now) {
+    const bar = this.auditBar(t);
+    return v_flex().flex_1().min_h(0).when(!!bar, (e) => e.child(bar))
+      .child(this.plansView === "list" ? this.listView(cards, t, now) : this.boardView(cards, t, now));
   }
 
   openPrs() {
@@ -700,8 +805,7 @@ export default class MissionBoard extends View {
       .when(!!probs, (e) => e.child(probs))
       .child(h_flex().flex_1().min_h(0)
         .child(v_flex().flex_1().min_w(0).min_h(0).h_full()
-          .child(tab === "sessions" ? this.sessionsView(t) : tab === "prs" ? this.prsView(t, now)
-            : this.plansView === "list" ? this.listView(cards, t, now) : this.boardView(cards, t, now)))
+          .child(tab === "sessions" ? this.sessionsView(t) : tab === "prs" ? this.prsView(t, now) : this.plansTab(cards, t, now)))
         .when(!!this.side, (e) => e.child(div().flex_none().w("55%").h_full().min_h(0).border_l(1).border_color(t.border).child(this.side.render(cx)))));
   }
 }
