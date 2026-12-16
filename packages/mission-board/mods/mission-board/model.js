@@ -228,6 +228,11 @@ export function planMark(p, now, o) {
   return { mark: null, noGh };
 }
 
+export function needsGh({ status, listsMerged, localDone, mergedFull, candidate }) {
+  if (status === "done" || status === "archived") return false;
+  return (!listsMerged && !localDone && !mergedFull) || candidate;
+}
+
 export function migrateView(stored, flotaExiste) {
   if (stored === "board" || stored === "list") return { view: "plans", plansView: stored };
   if (stored === "plans" || stored === "prs") return { view: stored, plansView: null };

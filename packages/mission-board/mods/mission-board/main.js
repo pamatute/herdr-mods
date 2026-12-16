@@ -4,7 +4,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, terminals, agents, exec, run, theme, watchFolder, checking, layout, props, appHome, home,
   readTextFile, openOverlay, window as app } from "herdr";
 import { countTasks, parseLedger, planStatus, slugOf, prIndex, mergePlans, pickPane, cardState, looseBlocked, toClean,
-  planTitle, planDate, prBucket, parsePlan, taskState, planMark, migrateView } from "./model.js";
+  planTitle, planDate, prBucket, parsePlan, taskState, planMark, migrateView, needsGh } from "./model.js";
 import { PlanWindow } from "./plan.js";
 import { readRepo, readPrs, readMerged, candidatePrs, leerFlota, linkedCwds } from "./read.js";
 import { sesiones, columnas, vinculada, sinSesion, keepGood } from "./sessions.js";
@@ -151,7 +151,7 @@ export default class MissionBoard extends View {
           if (r.existe) this.flota = keepGood(this.flota, r);
         }
         this.collectSess(); cx.notify();
-      } finally { this.flotaBusy = false; }
+      } catch {} finally { this.flotaBusy = false; }
     });
   }
 
@@ -164,7 +164,7 @@ export default class MissionBoard extends View {
         const r = await candidatePrs(main, slug, runner);
         this.cand.set(`${main}:${slug}`, { ...r, at: Date.now() });
         this.collect(); cx.notify();
-      } finally { this.candBusy = false; }
+      } catch {} finally { this.candBusy = false; }
     });
   }
 
@@ -267,7 +267,7 @@ export default class MissionBoard extends View {
           const candidate = !localDone && !mine.length && planMark({ ...input, gh: { merged: "no", any: "no" } }, now, o).mark === "obsoleto";
           const any = mine.length || c?.any === "yes" ? "yes" : candidate ? c?.any ?? "unknown" : null;
           ({ mark, noGh } = planMark({ ...input, gh: { merged, any } }, now, o));
-          if (((!listsMerged && !localDone && !mergedFull) || candidate) && !fresh(c, now)) queue.push({ main, slug: plan.slug });
+          if (needsGh({ status, listsMerged, localDone, mergedFull, candidate }) && !fresh(c, now)) queue.push({ main, slug: plan.slug });
         }
         items.push({
           repo: base(main), main, slug: plan.slug, wt, prs: mine, pr: mine[0], repoSlug: cache.repoSlug ?? null, mark, noGh,
@@ -548,8 +548,8 @@ export default class MissionBoard extends View {
       .when(c.noGh, (e) => e.child(div().text_size(11).text_color(t.dim).child("sin datos de GitHub")));
   }
 
-  planButton(c, t) {
-    return div().id(`ver-${c.repo}-${c.slug}`).flex_none().px(8).py(2).rounded(4).bg(t.raised).text_size(11).text_color(t.muted)
+  planButton(c, t, owner = "") {
+    return div().id(`ver-${owner}-${c.repo}-${c.slug}`).flex_none().px(8).py(2).rounded(4).bg(t.raised).text_size(11).text_color(t.muted)
       .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); this.openSide(c); }).child("Ver plan");
   }
@@ -574,7 +574,7 @@ export default class MissionBoard extends View {
       .when(pct !== null, (e) => e.child(h_flex().gap(6).items_center()
         .child(div().flex_1().h(4).rounded(2).bg(t.raised).child(div().h_full().rounded(2).bg(t.working).w(`${pct}%`)))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(`${p.done.length}/${p.total}`))))
-      .when(!!s.plan, (e) => e.child(h_flex().child(this.planButton(s.plan, t))));
+      .when(!!s.plan, (e) => e.child(h_flex().child(this.planButton(s.plan, t, s.address))));
   }
 
   loosePlanCard(c, t) {

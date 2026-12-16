@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
 import { countTasks, parseLedger, planStatus, planLine, slugOf, normalizePr, mtimeMs, prsFor,
-  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark, tracker, migrateView, prIndex } from "./model.js";
+  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark, tracker, migrateView, prIndex, needsGh } from "./model.js";
 
 const H = 3600e3, NOW = Date.parse("2026-11-17T12:00:00Z");
 test("countTasks", () => equal(countTasks("### Task 1: A\n## x\n### Task 2: B\n### Taskless"), 2));
@@ -214,4 +214,12 @@ test("prIndex da lo mismo que prsFor para cada slug", () => {
     { number: 2, headRefName: "feat/b", body: "Plan: ai_docs/plans/b.md" }, { number: 4, headRefName: "main", body: "" }];
   const idx = prIndex(prs);
   for (const slug of ["a", "b", "c"]) deepEqual(idx.get(slug) ?? [], prsFor(slug, prs));
+});
+test("needsGh: done y archived nunca van a la cola", () => {
+  const sin = { listsMerged: false, localDone: false, mergedFull: false, candidate: false };
+  for (const status of ["done", "archived"]) equal(needsGh({ ...sin, status, candidate: true }), false);
+  equal(needsGh({ ...sin, status: "draft" }), true);
+  equal(needsGh({ ...sin, status: "draft", mergedFull: true }), false);
+  equal(needsGh({ ...sin, status: "draft", mergedFull: true, candidate: true }), true);
+  equal(needsGh({ ...sin, status: "draft", listsMerged: true }), false);
 });
