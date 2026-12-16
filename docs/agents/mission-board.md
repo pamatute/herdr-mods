@@ -10,8 +10,9 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 | `plan.js` | La ventana del plan. La misma vista del mod la usa cuando recibe `props().plan`: titular, agentes, línea de tiempo, navegación y evolución por task |
 | `model.js` | Funciones puras: estado de cada tarjeta, título y fecha del plan, unión de planes con PRs, grupos de PRs y bloqueos |
 | `read.js` | Lecturas con un `run` inyectado: un `sh` por checkout que junta planes, ledgers y el lock, `git worktree list`, `gh pr list` y `linkedCwds`, que vincula agentes de otra carpeta con un plan. No importa `herdr`, así los tests le pasan un falso |
+| `sessions.js` | Funciones puras de Sesiones: fichas (`parseFicha`), sesiones vivas (`sesiones`), columnas por tema (`columnas`), vínculo sesión-plan (`vinculada`), planes sin sesión (`sinSesion`) y `keepGood`, que conserva las últimas fichas y temas buenos si una lectura falla. Cada mod lleva su copia de lo que comparte con `hq-sidebar` |
 | `registry.js` | Registro de acciones con `read` y `write` inyectados: reservar, completar, borrar, vencer entradas (`reconcile`), escritura condicional con reintentos (`writeOp`), recuperación de JSON corrupto y el lanzamiento completo (`launchAction`) |
-| `model.test.mjs`, `read.test.mjs`, `registry.test.mjs` | Tests de los módulos puros |
+| `model.test.mjs`, `read.test.mjs`, `registry.test.mjs`, `sessions.test.mjs` | Tests de los módulos puros |
 | `board.svg` | Ícono para un botón que abra el board |
 
 ## Estado
@@ -45,8 +46,11 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 - **Nada pesado en `render`.** Títulos, estados y ledgers se calculan en `collect()` cuando cambian los datos. `cards(now)` solo cruza con las terminales. Con regex en el render Herdr cortaba la vista con "This view could not be re-rendered".
 - **El `sh` de `read.js` recorta los planes.** Solo viajan frontmatter, el primer título, las líneas de task y la marca de cada checkbox. Con los planes completos un repo grande llenaba la memoria del mod.
 - **Desacoplar copia, no enlaza.** El mod se copia con `rsync` al home desacoplado porque Herdr no recarga un mod que llega por symlink.
-- **Desacoplar lleva las props.** `detach()` pasa `{...props(), detached: true}` como `$4` de `DETACH_SH`, que reescribe `layouts/board.json` en cada Desacoplar, antes del `exit 0` por ventana ya abierta. Si no puede escribirlo sale con 4 y el header muestra el error. Una ventana ya abierta toma las props en su próximo arranque.
+- **Desacoplar lleva las props.** `detach()` pasa `{...props(), detached: true}` como `$4` de `DETACH_SH`, que reescribe `layouts/board.json` en cada Desacoplar, antes del `exit 0` por ventana ya abierta. Si no puede escribirlo sale con 4 y el header muestra el error. Herdr recarga los layouts en vivo, así que la ventana ya abierta toma las props cuando recarga ese layout. Desacoplar reescribe todo el layout desacoplado, tema incluido.
 - **Cerrar mata por PID.** `window.close` deja el proceso de la segunda instancia vivo y sin ventana, y ese proceso no deja abrir otra. Cerrar y Desacoplar terminan el proceso dueño del socket del home desacoplado, por su PID exacto (`lsof -t`), nunca por nombre.
+- **Las marcas no se calculan en `render`.** `planMark` corre en `collect()` y `render` solo lee `mark`, `noGh` y `this.sess`. Las consultas a GitHub de las marcas salen de a una cada 10 s y no más.
+- **`Plan:` se lee flexible.** `planLine` acepta `Plan:` en cualquier línea del cuerpo del PR, con viñeta, negrita y backticks opcionales. Un PR sin referencia al plan y con una rama que no es `feat/<slug>` no se vincula a ningún plan.
+- **La auditoría abre con `tab.new` en el home principal.** Si el `CLAUDE.md` del repo importa archivos de fuera de su carpeta, Claude puede frenar en "Allow external CLAUDE.md file imports?" antes del prompt, y la auditoría espera a la persona.
 - **Los checkboxes viajan sin texto.** El `sh` imprime de cada step solo `- [x]` o `- [ ]`, para contar steps sin traer el plan completo. Con el texto, AI OS solo pesaba 1,2 MB.
 - **Controles que frenan el arrastre.** La ventana del plan se arrastra con cualquier click que el mod no frene, así que cada botón llama a `cx.stop_propagation()` en `on_mouse_down` (`PlanWindow.button`).
 - **Vínculo por sesión, no por carpeta.** El orquestador de superpowers suele correr en otra carpeta que el worktree del plan. `linkedCwds` busca el slug en las sesiones recientes de Claude Code de cada carpeta candidata. Codex y otros agentes solo se vinculan por carpeta.

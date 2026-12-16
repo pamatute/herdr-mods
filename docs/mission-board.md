@@ -7,14 +7,18 @@ Los planes y los PRs de todos los repos que tenés abiertos en Herdr, en una sol
 - **Repos.** Cada space local cuya carpeta es un checkout de git. Los worktrees de ese repo cuentan como parte del mismo repo.
 - **Planes.** Los archivos `ai_docs/plans/*.md` del checkout principal y de cada worktree. Del plan lee el `status` del frontmatter, el primer título `# ` y las líneas `### Task N`.
 - **Avance.** Si el repo usa el ledger de superpowers, `.superpowers/sdd/*/progress.md`, cuenta las tasks hechas y la última vez que se escribió.
-- **PRs.** `gh pr list` de cada repo, con checks, review, conflictos y tamaño. El PR se une al plan por la línea `Plan: ai_docs/plans/<slug>.md` de su descripción o por el nombre de la rama.
+- **PRs.** `gh pr list` de cada repo, con checks, review, conflictos y tamaño. El PR se une al plan por la línea `Plan: ai_docs/plans/<slug>.md` de su descripción o por el nombre de la rama `feat/<slug>`. La línea `Plan:` puede estar en cualquier lugar de la descripción, con viñeta, negrita o backticks.
 - **Agentes.** Las terminales de Herdr. Una terminal bloqueada o con error dentro de un worktree marca su plan como "Te necesita".
 
 Solo lee mientras se ve. Si el bloque está escondido o la ventana minimizada, deja de consultar y se pone al día cuando vuelve.
 
-## Las tres vistas
+## Las pestañas
 
-El selector de arriba a la derecha cambia de vista y la recuerda.
+El selector de arriba a la derecha cambia de pestaña y la recuerda. Son Sesiones, Planes y PRs. Sesiones aparece solo si existe la carpeta de flota.
+
+**Sesiones.** Una columna por tema con los agentes vivos, descriptos por su ficha de flota, los bloqueados primero. Al final, una columna de planes sin sesión: los que tienen marca y ningún agente vinculado. Si una lectura de fichas falla, se queda con las últimas buenas y avisa.
+
+**Planes.** Tablero o lista, como se describe abajo.
 
 **Tablero.** Una columna por estado, en este orden:
 
@@ -45,9 +49,43 @@ Las columnas vacías no se dibujan y quedan nombradas en una línea arriba. Cada
 
 El número del selector cuenta los PRs de las tres primeras secciones.
 
+## Marcas
+
+Un plan abierto puede traer una marca. Los planes con marca que el tablero no muestra caen en la columna Para revisar.
+
+| Marca | Cuándo |
+|---|---|
+| parece hecho | Su PR se mergeó, todos sus checkboxes están marcados o el ledger cerró todas sus tasks |
+| auditar | Tiene ledger o PR y hace más de `idleDays` (14) días que no se toca |
+| ¿obsoleto? | Está en `draft` o `approved`, no tiene ledger ni PR, ninguna búsqueda en GitHub lo encontró y es más viejo que `staleDays` (30) días |
+| auditando | Una auditoría lanzada desde el board está viva sobre su repo. Reemplaza a la marca |
+
+Si GitHub no respondió, "¿obsoleto?" no se muestra. Sin `gh` se avisa. Un plan `done` o `archived` nunca tiene marca.
+
+## Auditar
+
+Cuando un repo tiene planes marcados y configuraste `auditPrompt`, aparece el botón "Auditar N planes". Abre una pestaña nueva en Herdr con Claude y ese prompt. El botón cambia a "auditando" mientras la sesión vive. Si el `CLAUDE.md` del repo importa archivos de fuera de su carpeta, Claude puede preguntar "Allow external CLAUDE.md file imports?" antes de empezar, y la auditoría espera tu respuesta.
+
+## Props
+
+Se ponen en el bloque del layout.
+
+| Prop | Qué hace | Por defecto |
+|---|---|---|
+| `flota` | Carpeta con las fichas y los temas de las sesiones | `~/.local/share/flota` |
+| `staleDays` | Días para "¿obsoleto?" | 30 |
+| `idleDays` | Días sin tocar para "auditar" | 14 |
+| `auditPrompt` | Prompt del botón Auditar. Sin él, no hay botón | ninguno |
+
+En `auditPrompt`, `{repo}` es la carpeta del repo y `{planes}` la lista de planes marcados con su marca. Ejemplo:
+
+```json
+{ "mod": "mission-board", "props": { "auditPrompt": "Auditá los planes de {repo}. Para cada uno decí si está hecho, abandonado o sigue vigente, con evidencia del código y de los PRs, y proponé el status nuevo. Planes: {planes}" } }
+```
+
 ## Ventana del plan
 
-Una ventana flotante con el plan en vivo. Se arrastra desde cualquier parte que no sea un botón, y abrir otro plan la reemplaza en el mismo lugar.
+Con Ver plan se abre en una columna al lado del board, y Desacoplar lo pasa a su propia ventana. También hay una ventana flotante con el plan en vivo. Se arrastra desde cualquier parte que no sea un botón, y abrir otro plan la reemplaza en el mismo lugar.
 
 - **El titular.** En qué task va, cuántas hay hechas, en curso y pendientes, cuánto tarda en promedio cada task y hace cuánto fue el último movimiento.
 - **Los agentes del plan.** Los que corren dentro del worktree y los de otra carpeta del mismo repo cuya sesión de Claude Code de las últimas dos horas nombra el plan, como el orquestador de superpowers. Un click lleva a ese agente. Desde la ventana desacoplada lo muestra en la ventana principal.
@@ -65,7 +103,7 @@ Una franja bajo el título junta lo que no es de un plan. Muestra el lock de mig
 **⧉ Desacoplar** abre el board en una segunda ventana de Herdr, que podés llevar a otro monitor o poner en pantalla completa. Usa su propio home, `herdr-board`, al lado del home principal, y comparte herdr-core, así que ve los mismos spaces y terminales.
 
 - La primera vez arma ese home con un layout que solo tiene el board, el tema dark del layout principal, tus temas y tu `settings.json`.
-- Cada vez que se abre copia la versión actual del mod.
+- Cada vez que se abre copia la versión actual del mod y reescribe su layout con tus props actuales, tema incluido.
 - **✕ Cerrar** cierra esa ventana y termina su proceso. El botón rojo de macOS cierra la ventana pero deja el proceso vivo, y Desacoplar lo termina antes de abrir una nueva.
 
 ## Sumarlo al layout
