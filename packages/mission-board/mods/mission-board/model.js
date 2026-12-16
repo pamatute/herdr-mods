@@ -216,3 +216,17 @@ export function planMark(p, now, o) {
   if (!hasLedger && !hasPr && any === "no" && age !== null && age > o.staleDays * DAY) return { mark: "obsoleto", noGh };
   return { mark: null, noGh };
 }
+
+// Los handles de timers, tareas y watchers de una vista, para cancelarlos juntos, y la generación
+// de cada carga para descartar las que resuelven después de otra más nueva o de dispose().
+export function tracker() {
+  const handles = new Set();
+  let gen = 0;
+  return {
+    add(h) { handles.add(h); return h; },
+    drop(h) { handles.delete(h); },
+    next() { return ++gen; },
+    current(g) { return g === gen; },
+    dispose() { gen++; for (const h of handles) h.cancel(); handles.clear(); },
+  };
+}

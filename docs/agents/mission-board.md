@@ -20,6 +20,7 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 - La prop `plan` marca una copia abierta como ventana del plan (`openOverlay` con `kind: "window"` y `key: "mission-board-plan"`). Trae ruta del plan, worktree, checkout principal, carpeta del ledger y el PR. Esa copia no lee repos, solo su plan y su ledger.
 - `this.linked` guarda, por `<checkout>:<slug>`, las carpetas de agentes vinculados. Se recalcula cada 30 s y solo para planes con movimiento en las últimas dos horas.
 - El home desacoplado guarda en `main-home` la ruta del home principal. La ventana del plan la usa para llevar al agente en la ventana principal.
+- `this.side` es la `PlanWindow` embebida: Ver plan la abre en una columna a la derecha del board (`openSide`), con Cerrar y Desacoplar (`closeSide`, `detachSide`, que abre la ventana con `openPlan`). Con `onClose` la ventana libera con `dispose()` todo lo que registró en `tracker()` (timers, tareas, watchers) y cada `load` descarta su resultado si cambió su `gen`.
 - La prop `detached: true` marca la copia de la ventana desacoplada. Esa copia no muestra Desacoplar y sí Cerrar.
 - El home desacoplado es la carpeta hermana `herdr-board` del home principal (`appHome()`), con `layouts/board.json`, `shared.json`, `settings.json` y `themes/`, que `DETACH_SH` crea si faltan.
 

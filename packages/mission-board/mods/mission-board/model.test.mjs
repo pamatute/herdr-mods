@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
 import { countTasks, parseLedger, planStatus, planLine, slugOf, normalizePr, mtimeMs, prsFor,
-  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark } from "./model.js";
+  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark, tracker } from "./model.js";
 
 const H = 3600e3, NOW = Date.parse("2026-11-17T12:00:00Z");
 test("countTasks", () => equal(countTasks("### Task 1: A\n## x\n### Task 2: B\n### Taskless"), 2));
@@ -170,3 +170,27 @@ test("planMark obsoleto y noGh", () => {
   equal(mark({ slug: "2026-12-10-x" }), null);
 });
 test("planMark precedencia", () => equal(mark({ steps: { done: 1, total: 1 }, ledgerDone: [1], ledgerMtime: MNOW - 20 * DAYMS }), "parece-hecho"));
+
+const handle = () => ({ n: 0, cancel() { this.n++; } });
+test("tracker cancela cada handle una vez y descarta las generaciones viejas", () => {
+  const tr = tracker(), a = tr.add(handle()), b = tr.add(handle()), c = tr.add(handle());
+  tr.drop(c);
+  equal(tr.current(0), true);
+  const g = tr.next();
+  equal(tr.current(g), true); equal(tr.current(g - 1), false);
+  tr.dispose(); tr.dispose();
+  deepEqual([a.n, b.n, c.n], [1, 1, 0]);
+  equal(tr.current(g), false);
+});
+test("tracker: una carga diferida que resuelve después de next() no aplica su resultado", async () => {
+  const tr = tracker(), applied = [];
+  let release;
+  const slow = new Promise((r) => { release = r; });
+  const load = async (value, wait) => { const gen = tr.next(); const v = await wait; if (tr.current(gen)) applied.push(v ?? value); };
+  const first = load("viejo", slow);
+  await load("nuevo", Promise.resolve());
+  release("viejo"); await first;
+  deepEqual(applied, ["nuevo"]);
+  const late = load("tarde", slow); tr.dispose(); await late;
+  deepEqual(applied, ["nuevo"]);
+});
