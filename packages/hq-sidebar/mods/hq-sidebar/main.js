@@ -1,0 +1,212 @@
+// HQ sidebar: te necesitan, proyectos con sus sesiones descriptas por las fichas, e historial.
+// La copia sin props `header`, `mini` ni `historial` es la coordinadora: lee, publica y dibuja.
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import { exec, run, theme, watchFolder, checking, props, home, agents, terminals, spaces,
+  shared, setShared, setAgentOrder, openOverlay } from "herdr";
+import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot } from "./model.js";
+import { leerFichas, historial, listarHistorial, prDeRama, pedido, avancePlan, expandir, contexto } from "./read.js";
+
+const MOD = "hq-sidebar";
+const FICHAS_CADA = 15_000;
+const LENTO_CADA = 60_000;
+const runner = (command, args, opts) => exec(command, args, opts);
+
+const conf = () => {
+  const p = props() ?? {};
+  return {
+    flota: expandir(p.flota || "~/.local/share/flota", home()),
+    horasPausa: Number(p.horas_pausa ?? 2),
+    maxColumnas: Number(p.max_columnas ?? 4),
+  };
+};
+
+const medianoche = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+
+export default class HqSidebar extends View {
+  init(_p, cx) {
+    this.fichas = []; this.fichasOk = true; this.hoy = 0; this.histCache = new Map();
+    this.prCache = new Map(); this.prs = {}; this.planes = {}; this.contexto = {};
+    this.host = ""; this.firma = ""; this.abiertos = new Set(); this.vistos = new Set();
+    this.vista = { sesiones: [], necesitan: [], proyectos: [] };
+    if (props()?.historial) { this.initHistorial(cx); return; }
+    if (props()?.header || props()?.mini) return;
+    if (checking()) return;
+    cx.spawn(async (cx) => {
+      const r = await exec("hostname", [], { timeout: 5_000 }).catch(() => null);
+      this.host = r?.code === 0 ? r.stdout.trim() : "";
+      await this.leerFichas(); await this.lento(); this.collect(); cx.notify();
+      const { flota } = conf();
+      this.vigilar(`${flota}/fichas`, cx); this.vigilar(`${flota}/cerradas`, cx);
+    });
+    cx.timer.every(FICHAS_CADA, () => { const { flota } = conf(); this.vigilar(`${flota}/fichas`, cx); this.vigilar(`${flota}/cerradas`, cx); });
+    cx.timer.every(3_000, (cx) => { if (this.firmaCambio()) { this.collect(); cx.notify(); } });
+    cx.timer.every(FICHAS_CADA, (cx) => cx.spawn(async (cx) => { await this.leerFichas(); this.collect(); cx.notify(); }));
+    cx.timer.every(LENTO_CADA, (cx) => cx.spawn(async (cx) => { await this.lento(); this.collect(); cx.notify(); }));
+  }
+
+  firmaCambio() {
+    const f = JSON.stringify([agents().map((a) => [a.address, a.status, a.since]), spaces().map((s) => s.id)]);
+    if (f === this.firma) return false;
+    this.firma = f;
+    return true;
+  }
+
+  vigilar(dir, cx) {
+    if (this.vistos.has(dir)) return;
+    this.vistos.add(dir);
+    cx.spawn(async (cx) => {
+      try {
+        for (;;) { await watchFolder(dir); await this.leerFichas(); this.collect(); cx.notify(); }
+      } catch { this.vistos.delete(dir); }
+    });
+  }
+
+  async leerFichas() {
+    if (this.leyendo) return;
+    this.leyendo = true;
+    try {
+      const { flota } = conf();
+      const r = await leerFichas(runner, `${flota}/fichas`);
+      this.fichasOk = r.ok;
+      if (r.ok) this.fichas = r.fichas;
+      const h = await historial(runner, `${flota}/cerradas`, this.histCache, medianoche());
+      if (h.ok) { this.hoy = h.hoy; this.histCache = h.cache; }
+    } finally { this.leyendo = false; }
+  }
+
+  // PRs, planes y contexto: solo de las sesiones vivas con ficha, cada 60 s.
+  async lento() {
+    if (this.lentoCorriendo) return;
+    this.lentoCorriendo = true;
+    try {
+      const prs = {}, planes = {}, ctx = {};
+      for (const s of this.vista.sesiones) {
+        const f = s.ficha;
+        if (!f) continue;
+        if (f.repo && f.rama && f.repo.includes("/") && !f.repo.startsWith("~")) prs[s.address] = await prDeRama(runner, f.repo, f.rama, this.prCache);
+        if (f.cwd && f.rama) planes[s.address] = await avancePlan(runner, f.cwd, f.rama);
+        if (f.cwd && f.session) ctx[s.address] = await contexto(runner, f.cwd, f.session, home());
+      }
+      this.prs = prs; this.planes = planes; this.contexto = ctx;
+    } finally { this.lentoCorriendo = false; }
+  }
+
+  collect() {
+    const { horasPausa } = conf();
+    const sps = spaces();
+    const colores = shared("space.colors") ?? {};
+    const ss = sesiones({ agents: agents(), terminals: terminals(), spaces: sps, fichas: this.fichas, host: this.host });
+    const necesitan = teNecesitan(ss);
+    const proys = proyectos(ss, sps.map((s) => ({ ...s, color: colores[s.id] ?? null })), Date.now(), horasPausa);
+    this.vista = { sesiones: ss, necesitan, proyectos: proys };
+    if (checking()) return;
+    const faltan = coloresFaltantes(sps, colores);
+    if (Object.keys(faltan).length) setShared("space.colors", { ...colores, ...faltan });
+    setAgentOrder(orden(necesitan, proys));
+    const pedidos = Object.fromEntries(ss.map((s) => [s.address, pedido(s.ficha, this.prs[s.address]?.pr)]));
+    setShared("hq.snapshot", snapshot({ sesiones: ss, proyectos: proys, necesitan, prs: this.prs, pedidos,
+      planes: this.planes, contexto: this.contexto, ts: Date.now() }));
+  }
+
+  colorEstado(s, t) {
+    if (s.status === "blocked") return t.blocked;
+    if (s.status === "working") return t.ansi2;
+    if (s.status === "done" || s.ficha?.espera) return t.ansi3;
+    return t.dim;
+  }
+
+  titulo(text, n, t) {
+    return h_flex().px(10).pt(12).pb(4).gap(6).items_center()
+      .child(div().text_size(10).text_color(t.muted).child(text.toUpperCase()))
+      .child(div().text_size(10).text_color(t.dim).child(n == null ? "" : String(n)));
+  }
+
+  fila(s, t, extra) {
+    return v_flex().id(`s-${s.address}`).mx(6).px(8).py(4).rounded(6).cursor_pointer()
+      .hover((x) => x.bg(t.hover)).on_click(() => run("agent.focus", { terminal: s.address }))
+      .child(h_flex().gap(7).items_center()
+        .child(div().size(7).rounded(4).flex_none().bg(this.colorEstado(s, t)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(s.titulo))
+        .child(s.sinDescribir ? div().text_size(10).text_color(t.dim).child("sin describir") : div()))
+      .child(extra ? div().pl(14).truncate().text_size(11).text_color(t.muted).child(extra) : div());
+  }
+
+  proyecto(p, t) {
+    const color = p.color ? (t[p.color] ?? t.dim) : t.dim;
+    const abierto = this.abiertos.has(p.id);
+    const out = [h_flex().id(`p-${p.id}`).mx(6).mt(2).px(8).py(4).gap(7).items_center().rounded(6).cursor_pointer()
+      .hover((x) => x.bg(t.hover)).on_click((_e, cx) => this.clickProyecto(p, cx))
+      .child(div().w(3).h(14).rounded(2).flex_none().bg(color))
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(p.nombre))
+      .child(div().text_size(11).text_color(t.dim).child(p.activas.length ? String(p.activas.length) : ""))];
+    for (const s of p.activas) out.push(div().pl(12).child(this.fila(s, t)));
+    if (p.pausadas.length) {
+      out.push(h_flex().id(`pz-${p.id}`).ml(26).px(6).py(2).cursor_pointer()
+        .on_click((_e, cx) => { abierto ? this.abiertos.delete(p.id) : this.abiertos.add(p.id); cx.notify(); })
+        .child(div().text_size(11).text_color(t.dim).child(`${abierto ? "▾" : "▸"} en pausa · ${p.pausadas.length}`)));
+      if (abierto) for (const s of p.pausadas) out.push(div().pl(12).child(this.fila(s, t)));
+    }
+    return out;
+  }
+
+  // La vista de proyecto llega en la Task 7. Por ahora el click enfoca la primera sesión activa.
+  clickProyecto(p, cx) {
+    const s = p.activas[0] ?? p.pausadas[0];
+    if (s) run("agent.focus", { terminal: s.address });
+    cx.notify();
+  }
+
+  abrirHistorial() {
+    openOverlay({ mod: MOD, kind: "window", key: "hq-historial", width: 0.6, height: 0.7,
+      props: { historial: true, flota: props()?.flota } });
+  }
+
+  initHistorial(cx) {
+    this.rango = "hoy"; this.lista = [];
+    if (checking()) return;
+    this.cargarHistorial(cx);
+  }
+
+  cargarHistorial(cx) {
+    const desde = { hoy: medianoche(), semana: Date.now() - 7 * 864e5, mes: Date.now() - 30 * 864e5 }[this.rango];
+    cx.spawn(async (cx) => { this.lista = await listarHistorial(runner, `${conf().flota}/cerradas`, desde); cx.notify(); });
+  }
+
+  renderHistorial(t) {
+    const tab = (k, label) => div().id(`h-${k}`).px(10).py(3).rounded(5).text_size(11).cursor_pointer()
+      .bg(this.rango === k ? t.raised : t.background).text_color(this.rango === k ? t.foreground : t.muted)
+      .on_click((_e, cx) => { this.rango = k; this.cargarHistorial(cx); }).child(label);
+    return v_flex().size_full().p(14).gap(8).bg(t.background)
+      .child(h_flex().gap(6).child(tab("hoy", "Hoy")).child(tab("semana", "7 días")).child(tab("mes", "30 días")))
+      .child(div().id("h-scroll").flex_1().min_h(0).overflow_y_scrollbar().children(this.lista.map((f) =>
+        v_flex().py(6).gap(2).border_b_1().border_color(t.border)
+          .child(h_flex().gap(8).child(div().size(7).rounded(4).bg(t.ansi4))
+            .child(div().text_size(12).text_color(t.foreground).child(f.que_hace || f.primer_pedido || f.session)))
+          .child(div().pl(15).text_size(11).text_color(t.muted)
+            .child(f.resumen_final || `${f.que_hace || ""} · sin resumen`)))));
+  }
+
+  render() {
+    const t = theme();
+    const p = props() ?? {};
+    if (p.historial) return this.renderHistorial(t);
+    if (p.header || p.mini) return div();
+    const { necesitan, proyectos: proys } = this.vista;
+    const filas = [];
+    if (!this.fichasOk) filas.push(div().px(10).pt(8).text_size(11).text_color(t.ansi3).child("fichas no disponibles"));
+    filas.push(this.titulo("Te necesitan", necesitan.length, t));
+    for (const s of necesitan) filas.push(this.fila(s, t, s.ficha?.espera?.motivo ?? (s.status === "blocked" ? "bloqueada" : "")));
+    filas.push(h_flex().px(10).pt(12).pb(4).items_center()
+      .child(div().flex_1().text_size(10).text_color(t.muted).child("PROYECTOS"))
+      .child(div().id("nuevo-space").px(6).rounded(4).cursor_pointer().hover((x) => x.bg(t.hover)).text_color(t.muted)
+        .on_click(() => run("space.new", { machine: "" })).child("＋")));
+    for (const pr of proys) filas.push(...this.proyecto(pr, t));
+    return v_flex().size_full()
+      .child(div().id("hq-scroll").flex_1().min_h(0).overflow_y_scrollbar().children(filas))
+      .child(h_flex().id("historial").mx(6).my(6).px(8).py(5).gap(7).rounded(6).cursor_pointer()
+        .hover((x) => x.bg(t.hover)).on_click(() => this.abrirHistorial())
+        .child(div().text_size(12).text_color(t.muted).child("◷ Historial"))
+        .child(div().text_size(11).text_color(t.dim).child(`${this.hoy} hoy`)));
+  }
+}

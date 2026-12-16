@@ -9,6 +9,7 @@ Cada mod tiene su página con todo lo que hace.
 | Mod | En corto | ID |
 |---|---|---|
 | [Mission Board](docs/mission-board.md) | Los planes y PRs de todos los repos abiertos, en tablero, lista o PRs, con una ventana aparte para otro monitor | `mission-board` |
+| [HQ Sidebar](docs/hq-sidebar.md) | Una barra lateral con quién te necesita, tus proyectos con sus sesiones y el historial de lo que terminó | `hq-sidebar` |
 | [PR Alert](docs/pr-alert.md) | Una línea en la barra de estado con tus PRs abiertos y un aviso cuando uno se abre o queda listo para mergear | `pr-alert` |
 
 ## Requisitos
@@ -24,6 +25,7 @@ Con [herdr-pkg](https://github.com/manastalukdar/herdr-pkg), que después avisa 
 ```sh
 python3 ~/.config/herdr-app/mods/pkg/pkg.py install pamatute/herdr-mods/packages/mission-board
 python3 ~/.config/herdr-app/mods/pkg/pkg.py install pamatute/herdr-mods/packages/pr-alert
+python3 ~/.config/herdr-app/mods/pkg/pkg.py install pamatute/herdr-mods/packages/hq-sidebar
 ```
 
 A mano, clonando el repo:

@@ -13,6 +13,7 @@ El código de cada mod está en `packages/<paquete>/mods/<mod>/`. herdr-pkg encu
 | Mod | Qué es | Notas |
 |---|---|---|
 | `mission-board` | Planes y PRs de todos los repos abiertos, con una ventana desacoplada para otro monitor | `docs/agents/mission-board.md` |
+| `hq-sidebar` | Barra lateral del HQ: te necesitan, proyectos con sus sesiones descriptas por las fichas e historial | `docs/agents/hq-sidebar.md` |
 | `pr-alert` | Bloque de barra de estado con los PRs abiertos de una búsqueda de GitHub, y avisos | `docs/agents/pr-alert.md` |
 
 - **Notas al día.** Un cambio en lo que hace un mod, en dónde guarda su estado o en algo de "Comportamiento a conservar" va a sus notas en el mismo cambio. Un mod nuevo suma su archivo de notas, su página en `docs/`, su `RECIPE.md` y una fila en esta tabla y en el README.
