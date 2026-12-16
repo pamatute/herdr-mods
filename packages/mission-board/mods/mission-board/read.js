@@ -26,9 +26,9 @@ export function parseWorktrees(out) {
 }
 
 // Un solo sh por checkout. Registros separados por \x1e, campos por \x1f. De cada plan solo viajan
-// el frontmatter, el primer título y las líneas de task: un repo con planes largos llenaba la memoria del mod.
+// el frontmatter, el primer título, las líneas de task y los checkboxes: un repo con planes largos llenaba la memoria del mod.
 const GATHER = `cd "$1" || exit 3
-for f in ai_docs/plans/*.md; do [ -f "$f" ] && { printf '\\036P\\037%s\\037' "$f"; awk 'NR==1&&/^---$/{fm=1;print;next} fm{print;if(/^---$/)fm=0;next} /^# /&&!h{print;h=1;next} /^### Task [0-9]/{print}' "$f"; }; done
+for f in ai_docs/plans/*.md; do [ -f "$f" ] && { printf '\\036P\\037%s\\037' "$f"; awk 'NR==1&&/^---$/{fm=1;print;next} fm{print;if(/^---$/)fm=0;next} /^# /&&!h{print;h=1;next} /^### Task [0-9]/{print} /^[ \t]*- \\[[ xX]\\]/{print substr($0,1,index($0,"]"))}' "$f"; }; done
 for d in .superpowers/sdd/*/; do [ -f "$d/progress.md" ] && { printf '\\036L\\037%s\\037%s\\037%s\\037' "$d" "$(cat "$d/plan-path" 2>/dev/null)" "$(stat -f %m "$d/progress.md")"; grep -E '^(Task [0-9]+: |Migration lock:)' "$d/progress.md"; }; done
 [ -f .superpowers/migration-lock/owner ] && { printf '\\036K\\037'; cat .superpowers/migration-lock/owner; }
 exit 0`;
@@ -90,4 +90,22 @@ export async function readPrs(repo, run, prev, now) {
     return { ok: true, data: { prs: all.filter((p) => !seen.has(p.number) && seen.add(p.number)), incomplete } };
   });
   return remember(prev, result, now);
+}
+
+// Agentes que trabajan en un plan desde otra carpeta: el orquestador de superpowers suele correr
+// fuera del worktree. Una carpeta cuenta si alguna sesión de Claude Code suya de las últimas dos
+// horas menciona el slug del plan.
+// ponytail: solo sesiones de Claude Code; otro agente se vincula por su carpeta, nada más.
+const LINKED = `slug=$1; shift
+for cwd in "$@"; do
+  d="$HOME/.claude/projects/$(printf %s "$cwd" | sed 's/[^A-Za-z0-9]/-/g')"
+  find "$d" -maxdepth 1 -name '*.jsonl' -mmin -120 2>/dev/null | while IFS= read -r f; do
+    tail -c 3000000 "$f" | grep -qF -- "$slug" && { echo "$cwd"; break; }
+  done
+done | sort -u`;
+
+export async function linkedCwds(slug, cwds, run) {
+  if (!cwds.length) return [];
+  const r = await run("sh", ["-c", LINKED, "_", slug, ...cwds]).catch(() => null);
+  return r?.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
 }

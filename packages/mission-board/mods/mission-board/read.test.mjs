@@ -40,3 +40,21 @@ test("prunable worktree is skipped, not stale", async () => {
   const r = await readRepo("/r", fakeRun({ "sh": (args) => ({ code: 0, stdout: args.length === 4 && args[1].startsWith("test") ? "yes\n" : "" }), "git": { code: 0, stdout: wt } }), undefined, 1000);
   deepEqual(r.worktrees.data.map(w => w.path), ["/r"]); equal(r.checkouts.staleSince, null);
 });
+
+import { linkedCwds } from "./read.js";
+import { execFile } from "node:child_process";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+
+test("linkedCwds encuentra la carpeta cuya sesión reciente nombra el plan", async () => {
+  const home = mkdtempSync(tmpdir() + "/lc-");
+  const proj = (cwd) => `${home}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, "-")}`;
+  mkdirSync(proj("/r/A B/wt-1"), { recursive: true });
+  mkdirSync(proj("/r/A B"), { recursive: true });
+  writeFileSync(proj("/r/A B/wt-1") + "/s.jsonl", '{"x":"lee ai_docs/plans/2026-12-09-plan-x.md"}\n');
+  writeFileSync(proj("/r/A B") + "/s.jsonl", '{"x":"otra cosa"}\n');
+  const run = (cmd, args) => new Promise((ok) => execFile(cmd, args, { env: { ...process.env, HOME: home } },
+    (e, stdout, stderr) => ok({ code: e ? e.code : 0, stdout, stderr })));
+  deepEqual(await linkedCwds("2026-12-09-plan-x", ["/r/A B", "/r/A B/wt-1", "/r/nada"], run), ["/r/A B/wt-1"]);
+  deepEqual(await linkedCwds("x", [], run), []);
+});

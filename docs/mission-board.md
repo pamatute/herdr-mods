@@ -27,7 +27,11 @@ El selector de arriba a la derecha cambia de vista y la recuerda.
 | Planificado | El plan está en `draft`, `approved` o `in-progress` y nadie lo empezó |
 | Hecho | El PR se mergeó en los últimos siete días |
 
-Las columnas vacías no se dibujan y quedan nombradas en una línea arriba. Cada tarjeta muestra el repo, el título del plan, la barra de avance, la fecha, las tasks y el PR con el color de sus checks. Un click en la tarjeta va a la terminal del worktree, o abre un space ahí si no hay ninguna. Un click en "PR #n" abre el PR.
+Las columnas vacías no se dibujan y quedan nombradas en una línea arriba. Cada tarjeta muestra el repo, el título del plan, una barra con un segmento por task (hechas, en curso y pendientes), la task en curso, la fecha y el PR con el color de sus checks.
+
+- Un click en la tarjeta abre la ventana del plan. Si el plan no está en disco, por ejemplo uno que solo se conoce por su PR, va a la terminal del worktree.
+- "N agentes →" va directo al agente del plan, el bloqueado primero.
+- "PR #n" abre el PR.
 
 **Lista.** Los mismos estados como secciones plegables, una fila por plan. Sirve en un bloque angosto.
 
@@ -40,6 +44,17 @@ Las columnas vacías no se dibujan y quedan nombradas en una línea arriba. Cada
 - **Borradores**, plegado al abrir.
 
 El número del selector cuenta los PRs de las tres primeras secciones.
+
+## Ventana del plan
+
+Una ventana flotante con el plan en vivo. Se arrastra desde cualquier parte que no sea un botón, y abrir otro plan la reemplaza en el mismo lugar.
+
+- **El titular.** En qué task va, cuántas hay hechas, en curso y pendientes, cuánto tarda en promedio cada task y hace cuánto fue el último movimiento.
+- **Los agentes del plan.** Los que corren dentro del worktree y los de otra carpeta del mismo repo cuya sesión de Claude Code de las últimas dos horas nombra el plan, como el orquestador de superpowers. Un click lleva a ese agente. Desde la ventana desacoplada lo muestra en la ventana principal.
+- **La línea de tiempo.** Un segmento por task, la en curso late, y abajo la duración de cada una, de su brief a su último reporte o review. Un click en un segmento abre esa task.
+- **El plan navegable.** A la izquierda el resumen, las secciones y las tasks con su estado y sus steps. A la derecha el contenido con formato y, en cada task, su evolución según el ledger: despacho, reportes, reviews, rulings y pendientes menores.
+
+Una task cuenta como hecha si el ledger la cerró o si todos sus checkboxes están marcados. Se actualiza sola cuando cambia el plan o el ledger. Con ↑ y ↓ se pasa de sección en sección, y Esc la cierra.
 
 ## Avisos de arriba
 

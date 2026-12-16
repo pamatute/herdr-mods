@@ -1,10 +1,11 @@
 // Mission Board: planes y PRs de todos los repos abiertos, por estado. Vista tablero, lista o PRs.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, terminals, exec, run, theme, watchFolder, checking, layout, props, appHome, window as app } from "herdr";
+import { spaces, panes, terminals, exec, run, theme, watchFolder, checking, layout, props, appHome, openOverlay, window as app } from "herdr";
 import { countTasks, parseLedger, planStatus, slugOf, prsFor, mergePlans, pickPane,
-  cardState, looseBlocked, toClean, planTitle, planDate, prBucket, prBlockers } from "./model.js";
-import { readRepo, readPrs } from "./read.js";
+  cardState, looseBlocked, toClean, planTitle, planDate, prBucket, prBlockers, parsePlan, taskState } from "./model.js";
+import { PlanWindow } from "./plan.js";
+import { readRepo, readPrs, linkedCwds } from "./read.js";
 
 const COLS = [["needs", "Te necesita"], ["merge", "Para mergear"], ["working", "Trabajando"],
   ["paused", "Pausado"], ["planned", "Planificado"], ["done", "Hecho"]];
@@ -18,6 +19,7 @@ herdr-app status >/dev/null 2>&1 && exit 0
 pid=$(lsof -t "$2/herdr-app.sock" 2>/dev/null | head -1)
 [ -n "$pid" ] && kill "$pid" && sleep 1
 mkdir -p "$2/mods/mission-board" "$2/layouts" "$2/themes" || exit 1
+printf '%s' "$3" > "$2/main-home"
 rsync -a --delete --exclude "*.d.ts" --exclude jsconfig.json "$1/" "$2/mods/mission-board/" || exit 1
 cp -n "$3"/themes/*.json "$2/themes/" 2>/dev/null
 [ -f "$2/settings.json" ] || cp "$3/settings.json" "$2/settings.json" 2>/dev/null
@@ -35,6 +37,8 @@ const MOD = "mission-board", REPOS_EVERY = 10000, PRS_EVERY = 60000;
 const runner = (cmd, args, opts) => exec(cmd, args, { cwd: opts?.cwd, timeout: 20000 });
 const base = (p) => p.split("/").pop();
 const inside = (cwd, dir) => !!cwd && (cwd === dir || cwd.startsWith(dir + "/"));
+// Dentro del worktree y no en un worktree anidado (.claude/worktrees/ del checkout principal).
+const within = (cwd, dir) => inside(cwd, dir) && !cwd.slice(dir.length).includes("/.claude/worktrees/");
 const ago = (ms) => {
   const m = Math.max(1, Math.round(ms / 60000));
   if (m < 60) return `${m} min`;
@@ -72,6 +76,7 @@ async function discoverRepos() {
 
 export default class MissionBoard extends View {
   init(_props, cx) {
+    if (props()?.plan) { this.planWin = new PlanWindow(props().plan, cx); return; }
     this.detached = !!props()?.detached;
     this.repos = {}; this.prs = {}; this.watched = new Set();
     this.items = []; this.headers = []; this.planDirs = [];
@@ -117,6 +122,7 @@ export default class MissionBoard extends View {
         }
       } finally {
         this.busy = false; this.collect(); cx.notify();
+        cx.spawn(async (cx) => { if (await this.relink()) cx.notify(); });
         if (Object.keys(this.repos).some((m) => !this.prs[m])) this.tickPrs(cx);
       }
     });
@@ -135,6 +141,25 @@ export default class MissionBoard extends View {
       } catch (e) { this.prsErr = String(e?.message || e); cx.notify(); }
       finally { this.prsBusy = false; }
     });
+  }
+
+  // Agentes de otra carpeta del mismo repo vinculados a planes con movimiento en las últimas dos horas.
+  async relink() {
+    const now = Date.now();
+    if (this.linking || now - (this.lastLinked ?? 0) < 30000) return false;
+    this.linking = true; this.lastLinked = now;
+    try {
+      const agents = terminals().filter((t) => t.program?.agent && !t.parent && t.cwd);
+      const linked = {};
+      for (const it of this.items) {
+        if (!it.ledgerMtime || now - it.ledgerMtime > 2 * 3600e3) continue;
+        const wt = it.wt ?? it.main;
+        const cands = [...new Set(agents.filter((t) => inside(t.cwd, it.main) && !within(t.cwd, wt)).map((t) => t.cwd))];
+        linked[`${it.main}:${it.slug}`] = await linkedCwds(it.slug, cands, runner);
+      }
+      this.linked = linked;
+      return true;
+    } finally { this.linking = false; }
   }
 
   // Refresco extra, solo local. El polling de 10 s sigue siendo la fuente.
@@ -166,6 +191,9 @@ export default class MissionBoard extends View {
           status: plan.text === null ? null : planStatus(plan.text),
           ledgerMtime: ledger?.mtime ?? null,
           progress: ledger && plan.text ? { ...parseLedger(ledger.text), total: countTasks(plan.text) } : null,
+          tasks: plan.text ? parsePlan(plan.text).filter((x) => x.kind === "task") : [],
+          planPath: plan.text !== null && plan.path.startsWith("/") ? plan.path : null,
+          ledgerDir: ledger?.dir?.replace(/\/$/, "") ?? null,
         });
       }
       const stale = [cache.worktrees, cache.checkouts, prE].filter((e) => e?.staleSince && e.data !== null);
@@ -180,12 +208,16 @@ export default class MissionBoard extends View {
   // Lo único que depende de las terminales son los bloqueos. Barato, corre en cada render.
   cards(now) {
     const terms = terminals().map((t) => ({ address: t.address, cwd: t.cwd ?? null, status: t.status,
-      where: t.labels?.where ?? null }));
+      where: t.labels?.where ?? null, agent: !!t.program?.agent && !t.parent }));
     const out = [];
     for (const it of this.items) {
       const blocked = !!it.wt && terms.some((t) => (t.status === "blocked" || t.status === "error") && inside(t.cwd, it.wt));
       const state = cardState({ status: it.status, ledgerMtime: it.ledgerMtime, prs: it.prs, blocked }, now);
-      if (state) out.push({ ...it, state, wt: it.wt ?? it.main });
+      const wt = it.wt ?? it.main;
+      const linked = this.linked?.[`${it.main}:${it.slug}`] ?? [];
+      const agents = terms.filter((t) => t.agent && (within(t.cwd, wt) || linked.includes(t.cwd)))
+        .sort((a, b) => (a.status === "blocked" ? -1 : 0) - (b.status === "blocked" ? -1 : 0));
+      if (state) out.push({ ...it, state, wt, agents });
     }
     const mains = Object.keys(this.repos);
     for (const t of looseBlocked(terms, this.planDirs)) {
@@ -205,6 +237,20 @@ export default class MissionBoard extends View {
     if (space) run("space.select", { id: space.id });
     else run("space.new", { folder: card.wt });
   }
+
+  // La ventana del plan, una sola: abrir otro plan la reemplaza en el mismo lugar.
+  openPlan(c) {
+    const t = theme(), pr = c.pr;
+    openOverlay({ mod: MOD, kind: "window", key: "mission-board-plan", width: 0.82, height: 0.86,
+      props: { plan: { repo: c.repo, slug: c.slug, title: c.title, path: c.planPath, wt: c.wt, main: c.main, ledgerDir: c.ledgerDir,
+        ledgerMtime: c.ledgerMtime, repoColor: this.repoColor(c.repo, t),
+        pr: pr ? { number: pr.number, url: pr.url, checks: pr.checks, isDraft: pr.isDraft, state: pr.state } : null } } });
+  }
+
+  click(c) { c.planPath ? this.openPlan(c) : this.open(c); }
+
+  // Al agente: el bloqueado primero.
+  goAgent(c) { if (c.agents?.length) run("agent.focus", { terminal: c.agents[0].address }); }
 
   // Abre el board en una segunda ventana de Herdr, con el home herdr-board junto al principal.
   // Copia el mod antes de abrir: Herdr no recarga un mod que llega por symlink.
@@ -256,18 +302,38 @@ export default class MissionBoard extends View {
   card(c, t, now) {
     const p = c.progress, color = this.stateColor(c.state, t);
     const pct = p && p.total > 0 ? Math.min(100, Math.round(100 * p.done.length / p.total)) : null;
+    const segs = !!p && c.tasks?.length > 1 && c.tasks.length <= 40;
+    const cur = p?.current != null ? c.tasks?.find((x) => x.n === p.current) : null;
     return v_flex().id(`card-${c.repo}-${c.slug}`).w_full().p(10).gap(6).rounded(8).border_1()
       .border_color(c.state === "needs" ? t.blocked : t.border).bg(t.surface)
-      .cursor_pointer().hover((s) => s.bg(t.hover).border_color(color)).on_click(() => this.open(c))
+      .cursor_pointer().hover((s) => s.bg(t.hover).border_color(color)).on_click(() => this.click(c))
       .child(h_flex().gap(6).items_center()
         .child(this.dot(this.repoColor(c.repo, t)))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(c.repo))
         .when(!!c.pr, (e) => e.child(this.prLink(c, t))))
       .child(div().text_size(13).font_semibold().text_color(t.foreground).child(c.title))
-      .when(pct !== null, (e) => e.child(div().h(4).w_full().rounded(2).bg(t.raised)
+      .when(segs, (e) => e.child(h_flex().gap(2).w_full().children(c.tasks.map((x) => {
+        const st = taskState(x.n, p, x);
+        return div().flex_1().h(4).rounded(2).bg(st === "done" ? (c.state === "paused" ? t.muted : color) : st === "current" ? t.working : t.raised);
+      }))))
+      .when(!segs && pct !== null, (e) => e.child(div().h(4).w_full().rounded(2).bg(t.raised)
         .child(div().h_full().rounded(2).bg(color).w(`${pct}%`))))
-      .child(div().text_size(11).text_color(t.dim).child(this.meta(c, now)))
+      .when(!!cur, (e) => e.child(div().truncate().text_size(11).text_color(t.working).child(`▸ Task ${cur.n} · ${cur.title}`)))
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_1().min_w(0).text_size(11).text_color(t.dim).child(this.meta(c, now)))
+        .when(c.agents?.length > 0, (e) => e.child(this.agentChip(c, t))))
       .when(!!p?.lockWaiting, (e) => e.child(div().text_size(11).text_color(t.blocked).child("Esperando lock de migraciones")));
+  }
+
+  agentChip(c, t) {
+    const blocked = c.agents.some((a) => a.status === "blocked" || a.status === "error");
+    const busy = c.agents.some((a) => a.status === "working");
+    const n = c.agents.length;
+    return h_flex().id(`agents-${c.repo}-${c.slug}`).flex_none().gap(5).items_center().px(6).rounded(4).bg(t.raised)
+      .text_size(11).text_color(blocked ? t.blocked : t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.goAgent(c); })
+      .child(this.dot(blocked ? t.blocked : busy ? t.working : t.dim, 6))
+      .child(div().child(`${n} agente${n > 1 ? "s" : ""} →`));
   }
 
   colHeader(id, label, n, t) {
@@ -313,7 +379,7 @@ export default class MissionBoard extends View {
   row(c, t) {
     const p = c.progress;
     return h_flex().id(`row-${c.repo}-${c.slug}`).gap(8).items_center().pl(22).pr(6).py(6).rounded(6)
-      .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => this.open(c))
+      .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => this.click(c))
       .child(this.dot(this.repoColor(c.repo, t)))
       .child(div().w(90).flex_none().truncate().text_size(11).text_color(t.muted).child(c.repo))
       .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(c.title))
@@ -402,7 +468,8 @@ export default class MissionBoard extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(msg))));
   }
 
-  render(_cx) {
+  render(cx) {
+    if (this.planWin) return this.planWin.render(cx);
     const t = theme(), now = Date.now(), cards = this.cards(now), probs = this.problems(t, now);
     const total = this.headers.length, loading = this.headers.filter((h) => h.loading).length;
     const needs = cards.filter((c) => c.state === "needs").length;

@@ -89,3 +89,39 @@ test("prBucket", () => {
   equal(prBucket(base, "yo"), "ready");
   deepEqual(prBlockers({ checks: "fail", mergeable: "CONFLICTING", reviewDecision: "CHANGES_REQUESTED" }), ["checks fallando", "conflictos", "cambios pedidos"]);
 });
+
+import { parsePlan, ledgerByTask, taskTimes, taskState } from "./model.js";
+
+test("parsePlan arma resumen, secciones y tasks con sus steps", () => {
+  const plan = parsePlan("---\nstatus: approved\n---\n# Título\n\nIntro.\n\n## Contexto\nalgo\n\n### Task 1: Primera\n- [x] **Step 1**\n- [ ] **Step 2**\n### Task 2\nnada\n");
+  deepEqual(plan.map((s) => [s.id, s.title]), [["intro", "Resumen"], ["sec-1", "Contexto"], ["task-1", "Primera"], ["task-2", "Task 2"]]);
+  deepEqual([plan[2].steps, plan[2].stepsDone], [2, 1]);
+  equal(plan[0].md, "Intro.");
+});
+
+test("parsePlan sin texto previo a las secciones no deja resumen vacío", () => {
+  deepEqual(parsePlan("### Task 3: Sola").map((s) => s.id), ["task-3"]);
+});
+
+test("ledgerByTask agrupa por task y separa notas", () => {
+  const l = ledgerByTask("# SDD\nTask 2: dispatched (base x)\nNota 2026-12-15: algo general\nTask 2: Ruling: se escanea solo upgrade\nTask 2: minor (deferred): test flojo\nTask 2: complete\nTask 3: dispatched\n");
+  deepEqual(l.tasks.get(2).map((e) => e.kind), ["dispatch", "ruling", "minor", "done"]);
+  deepEqual(l.notes, ["algo general"]);
+  equal(l.tasks.get(3)[0].kind, "dispatch");
+});
+
+test("taskTimes toma brief como inicio y el último reporte o review como fin", () => {
+  const r = taskTimes("100 /x/task-2-brief.md\n700 /x/task-2-report.md\n1300 /x/task-2-rereview-1.md\n2000 /x/task-3-brief.md\nbasura");
+  deepEqual(r.times.get(2), { start: 100000, end: 1300000 });
+  deepEqual(r.times.get(3), { start: 2000000, end: null });
+  equal(r.pace, 1200000);
+  equal(taskTimes("").pace, null);
+});
+
+test("taskState", () => {
+  const p = { done: [1, 2], current: 3 };
+  deepEqual([1, 3, 4].map((n) => taskState(n, p)), ["done", "current", "pending"]);
+  equal(taskState(1, null), "pending");
+  equal(taskState(5, null, { steps: 2, stepsDone: 2 }), "done");
+  equal(ledgerByTask("Task 2: implementer DONE en abc. Review despachado").tasks.get(2)[0].kind, "report");
+});

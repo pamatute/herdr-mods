@@ -133,3 +133,65 @@ export function prBlockers(pr) {
   if (pr.reviewDecision === "CHANGES_REQUESTED") out.push("cambios pedidos");
   return out;
 }
+
+// El plan en secciones navegables: lo de antes del primer "## " es el resumen, cada "## " es una
+// sección y cada "### Task N" una task. steps cuenta los checkboxes de cada una.
+export function parsePlan(text) {
+  const body = (text || "").replace(/^---\n[\s\S]*?\n---\n?/, "");
+  const out = [];
+  let cur = { id: "intro", kind: "section", title: "Resumen", lines: [] };
+  for (const line of body.split("\n")) {
+    const task = /^### Task (\d+)\s*[:.-]?\s*(.*)$/.exec(line);
+    const sec = !task && /^## (.+)$/.exec(line);
+    if (task || sec) {
+      out.push(cur);
+      cur = task ? { id: `task-${task[1]}`, kind: "task", n: +task[1], title: task[2].trim() || `Task ${task[1]}`, lines: [] }
+        : { id: `sec-${out.length}`, kind: "section", title: sec[1].trim(), lines: [] };
+    } else if (!(cur.id === "intro" && /^# /.test(line))) cur.lines.push(line);
+  }
+  out.push(cur);
+  return out.map(({ lines, ...s }) => {
+    const md = lines.join("\n").trim();
+    return { ...s, md, steps: (md.match(/^\s*- \[[ xX]\]/gm) || []).length, stepsDone: (md.match(/^\s*- \[[xX]\]/gm) || []).length };
+  }).filter((s) => s.kind === "task" || s.md);
+}
+
+const KINDS = [["done", /: complete/], ["dispatch", /: dispatched/], ["ruling", /Ruling/], ["minor", /minor/i],
+  ["report", /DONE/], ["review", /review/i]];
+
+// Las líneas del ledger por task, en orden, con su tipo. Las que empiezan con "Nota" son generales.
+export function ledgerByTask(text) {
+  const tasks = new Map(), notes = [];
+  for (const line of (text || "").split("\n")) {
+    const m = /^Task (\d+):\s*(.*)$/.exec(line);
+    if (m) {
+      const kind = KINDS.find(([, re]) => re.test(line))?.[0] ?? "note";
+      if (!tasks.has(+m[1])) tasks.set(+m[1], []);
+      tasks.get(+m[1]).push({ kind, text: m[2] });
+    } else if (/^Nota\b/.test(line)) notes.push(line.replace(/^Nota[^:]*:\s*/, ""));
+  }
+  return { tasks, notes };
+}
+
+// De `stat -f '%m %N'` sobre task-N-*.md: cuándo arrancó cada task (su brief) y cuándo tuvo su
+// último reporte o review. pace es el promedio de las que tienen los dos.
+export function taskTimes(out) {
+  const times = new Map();
+  for (const line of (out || "").split("\n")) {
+    const m = /^(\d+) .*\/task-(\d+)-([a-z-]+?)(?:-\d+)?\.md$/.exec(line.trim());
+    if (!m) continue;
+    const at = +m[1] * 1000, n = +m[2], t = times.get(n) ?? { start: null, end: null };
+    if (m[3] === "brief") t.start = t.start === null ? at : Math.min(t.start, at);
+    else t.end = Math.max(t.end ?? 0, at);
+    times.set(n, t);
+  }
+  const spans = [...times.values()].filter((t) => t.start !== null && t.end !== null && t.end > t.start).map((t) => t.end - t.start);
+  return { times, pace: spans.length ? spans.reduce((a, b) => a + b, 0) / spans.length : null };
+}
+
+// Hecha si el ledger la cerró o si tiene todos sus checkboxes marcados (tasks fuera del alcance del ledger).
+export function taskState(n, progress, task) {
+  if (progress?.done.includes(n) || (task?.steps > 0 && task.stepsDone === task.steps)) return "done";
+  if (progress?.current === n) return "current";
+  return "pending";
+}
