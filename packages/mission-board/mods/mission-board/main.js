@@ -8,7 +8,7 @@ import { countTasks, parseLedger, planStatus, slugOf, prIndex, mergePlans, pickP
 import { PlanWindow } from "./plan.js";
 import { readRepo, readPrs, readMerged, candidatePrs, leerFlota, linkedCwds } from "./read.js";
 import { sesiones, columnas, vinculada, sinSesion, keepGood } from "./sessions.js";
-import { complete, reconcile, writeOp, fillPrompt, recoverCorrupt, pendingRetry, launchAction } from "./registry.js";
+import { complete, reconcile, writeOp, fillPrompt, recoverCorrupt, pendingRetry, launchAction, pickSpace } from "./registry.js";
 
 const COLS = [["needs", "Te necesita"], ["merge", "Para mergear"], ["working", "Trabajando"],
   ["paused", "Pausado"], ["planned", "Planificado"], ["done", "Hecho"], ["review", "Para revisar"]];
@@ -80,13 +80,13 @@ function visible() {
 }
 
 async function discoverRepos() {
-  const out = new Set();
+  const out = new Set(), bySpace = {};
   for (const s of spaces()) {
     if (s.machine !== null || !s.folder) continue;
     const r = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: s.folder }).catch(() => null);
-    if (r?.code === 0) out.add(r.stdout.trim().replace(/\/\.git\/?$/, ""));
+    if (r?.code === 0) { const m = r.stdout.trim().replace(/\/\.git\/?$/, ""); out.add(m); bySpace[s.id] = m; }
   }
-  return [...out].filter((p) => !p.endsWith(".git"));
+  return { mains: [...out].filter((p) => !p.endsWith(".git")), bySpace };
 }
 
 export default class MissionBoard extends View {
@@ -105,7 +105,7 @@ export default class MissionBoard extends View {
     this.collapsed = new Set(["planned", "draft"]);
     this.me = null;
     this.reg = { entries: [] }; this.pending = []; this.live = new Map(); this.auditing = new Set();
-    this.marked = {}; this.auditUi = {}; this.homeReady = false;
+    this.marked = {}; this.auditUi = {}; this.homeReady = false; this.regErr = null; this.spaceRepo = {};
     if (checking()) return;
     if (legacy) { this.stored = "plans"; localStorage.setItem(VIEW_KEY, "plans"); localStorage.setItem(PLANS_KEY, legacy); }
     cx.spawn(async (cx) => {
@@ -160,8 +160,8 @@ export default class MissionBoard extends View {
         this.pending = this.pending.filter((e) => !tried.includes(e) || left.includes(e));
         const ready = machines().find((m) => m.name === null)?.layout === "ready", terms = terminals();
         this.reg = (await writeOp(io.read, io.write, (r) => reconcile(r, terms, ready, Date.now()))).reg;
-        this.liveAudits(); cx.notify();
-      } catch {} finally { this.regBusy = false; }
+        this.regErr = null; this.liveAudits(); cx.notify();
+      } catch (e) { this.regErr = String(e?.message || e); cx.notify(); } finally { this.regBusy = false; }
     });
   }
 
@@ -184,7 +184,7 @@ export default class MissionBoard extends View {
     if (!marked.length || !tpl) return;
     ui.busy = true; ui.msg = null; cx.notify();
     const io = this.regIo(), repo = base(main);
-    const space = spaces().find((s) => s.machine === null && inside(s.folder, main));
+    const space = pickSpace(spaces(), main, this.spaceRepo);
     const prompt = fillPrompt(tpl, { repo: main, planes: marked.map((m) => `${m.slug} (${MARKS[m.mark][0]})`) });
     const launch = async () => {
       const r = await exec("env", [`HERDR_APP_HOME=${io.home}`, "herdr-app", "do", "tab.new", ...(space ? ["--space", space.id] : []),
@@ -247,7 +247,8 @@ export default class MissionBoard extends View {
     this.busy = true; this.lastRepos = Date.now();
     cx.spawn(async (cx) => {
       try {
-        const mains = await discoverRepos();
+        const { mains, bySpace } = await discoverRepos();
+        this.spaceRepo = bySpace;
         for (const m of Object.keys(this.repos)) if (!mains.includes(m)) delete this.repos[m];
         for (const main of mains) {
           const r = await readRepo(main, runner, this.repos[main], Date.now());
@@ -685,9 +686,10 @@ export default class MissionBoard extends View {
   auditBar(t) {
     if (!conf().auditPrompt) return null;
     const repos = Object.keys(this.repos).filter((m) => this.marked[m]?.length || this.live.has(m));
-    if (!repos.length) return null;
+    if (!repos.length && !this.regErr) return null;
     return h_flex().flex_none().flex_wrap().gap(6).px(14).py(6).border_b(1).border_color(t.border)
-      .children(repos.map((m) => this.auditButton(m, t)));
+      .children(repos.map((m) => this.auditButton(m, t)))
+      .when(!!this.regErr, (e) => e.child(div().text_size(11).text_color(t.ansi3).child("No se pudo leer el registro de auditorías")));
   }
 
   auditButton(main, t) {
