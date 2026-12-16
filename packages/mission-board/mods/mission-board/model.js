@@ -22,7 +22,7 @@ export function planStatus(text) {
 }
 
 export function planLine(body) {
-  const m = /^Plan:\s*(\S+)/m.exec(body || "");
+  const m = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Plan:(?:\*\*)?[ \t]*`?([^\s`*]+)/m.exec(body || "");
   return m ? m[1] : null;
 }
 

@@ -11,6 +11,15 @@ test("parseLedger", () => deepEqual(parseLedger(
 test("lock waiting", () => equal(parseLedger("Migration lock: waiting (feat/b)").lockWaiting, true));
 test("planStatus", () => { equal(planStatus("---\ntitle: x\nstatus: approved\n---\n# x"), "approved"); equal(planStatus("# sin fm"), null); });
 test("planLine", () => equal(planLine("Plan: ai_docs/plans/2026-11-17-a.md\n\nresto"), "ai_docs/plans/2026-11-17-a.md"));
+test("planLine acepta viñeta, backticks y negrita, y rechaza prosa", () => {
+  const p = "ai_docs/plans/2026-12-01-a.md";
+  equal(planLine("## Resumen\n- Plan: `" + p + "`\notro"), p);
+  equal(planLine("* **Plan:** `" + p + "`"), p);
+  equal(planLine("Plan: " + p), p);
+  equal(planLine("Planificado: x"), null);
+  equal(planLine("Seguimos el plan: x y el plan de otro"), null);
+  equal(planLine("Ver el Plan: " + p), null);
+});
 test("slugOf", () => equal(slugOf("ai_docs/plans/2026-11-17-a.md"), "2026-11-17-a"));
 test("normalize real inputs", () => {
   equal(normalizePr({ mergedAt: "2026-11-15T10:00:00Z", closedAt: "" }).mergedAt, Date.parse("2026-11-15T10:00:00Z"));
