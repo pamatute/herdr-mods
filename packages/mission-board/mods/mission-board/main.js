@@ -17,23 +17,21 @@ const MARKS = { "parece-hecho": ["parece hecho", "done"], auditar: ["auditar", "
 const STATUS = { working: "trabajando", blocked: "te necesita", error: "con error", idle: "en espera", done: "terminó" };
 // Segunda ventana de Herdr con su propio home y un layout que solo tiene el board. Comparte
 // herdr-core, así que ve los mismos spaces y terminales, y se puede llevar a otro monitor.
-// $1 la carpeta del mod, $2 el home desacoplado, $3 el home principal. La primera vez arma el home
-// desacoplado: el layout con solo el board, el tema dark del layout principal, settings y temas.
+// $1 la carpeta del mod, $2 el home desacoplado, $3 el home principal, $4 las props del bloque en JSON.
+// Cada vez reescribe el layout con las props actuales, también si la ventana ya corre, antes de salir.
 const DETACH_SH = `export HERDR_APP_HOME="$2"
+mkdir -p "$2/layouts" "$2/mods/mission-board" "$2/themes" || exit 4
+lay=$(sed -n 's/.*"layout": *"\\([^"]*\\)".*/\\1/p' "$3/shared.json" 2>/dev/null | head -1)
+th=$(grep -A3 '"theme"' "$3/layouts/.state/\${lay:-main}.json" 2>/dev/null | sed -n 's/.*"dark": *"\\([^"]*\\)".*/\\1/p' | head -1)
+printf '{"id":"root","type":"column",%s"children":[{"id":"board","type":"block","content":{"mod":"mission-board","props":%s}}]}\\n' "\${th:+\\"theme\\":\\"$th\\",}" "$4" > "$2/layouts/board.json" || exit 4
 herdr-app status >/dev/null 2>&1 && exit 0
 pid=$(lsof -t "$2/herdr-app.sock" 2>/dev/null | head -1)
 [ -n "$pid" ] && kill "$pid" && sleep 1
-mkdir -p "$2/mods/mission-board" "$2/layouts" "$2/themes" || exit 1
 printf '%s' "$3" > "$2/main-home"
 rsync -a --delete --exclude "*.d.ts" --exclude jsconfig.json "$1/" "$2/mods/mission-board/" || exit 1
 cp -n "$3"/themes/*.json "$2/themes/" 2>/dev/null
 [ -f "$2/settings.json" ] || cp "$3/settings.json" "$2/settings.json" 2>/dev/null
 [ -f "$2/shared.json" ] || printf '{"layout":"board","frame.welcomed":"finished"}\\n' > "$2/shared.json"
-if [ ! -f "$2/layouts/board.json" ]; then
-  lay=$(sed -n 's/.*"layout": *"\\([^"]*\\)".*/\\1/p' "$3/shared.json" | head -1)
-  th=$(grep -A3 '"theme"' "$3/layouts/.state/\${lay:-main}.json" 2>/dev/null | sed -n 's/.*"dark": *"\\([^"]*\\)".*/\\1/p' | head -1)
-  printf '{"id":"root","type":"column",%s"children":[{"id":"board","type":"block","content":{"mod":"mission-board","props":{"detached":true}}}]}\\n' "\${th:+\\"theme\\":\\"$th\\",}" > "$2/layouts/board.json"
-fi
 nohup herdr-app >/dev/null 2>&1 &`;
 const PR_GROUPS = [["review", "Te piden review"], ["ready", "Listos para mergear"], ["blocked", "Bloqueados"],
   ["running", "Checks corriendo"], ["draft", "Borradores"]];
@@ -453,7 +451,12 @@ export default class MissionBoard extends View {
   // Cerrar esa ventana deja su proceso vivo y sin responder: se termina por el PID de su socket.
   detach() {
     const home = appHome();
-    exec("sh", ["-c", DETACH_SH, "_", home + "/mods/mission-board", home.replace(/[^/]+\/?$/, "herdr-board"), home]);
+    const json = JSON.stringify({ ...(props() ?? {}), detached: true });
+    this.detachErr = null;
+    exec("sh", ["-c", DETACH_SH, "_", home + "/mods/mission-board", home.replace(/[^/]+\/?$/, "herdr-board"), home, json])
+      .then((r) => { if (r.code === 4) this.detachErr = "No se pudo escribir el layout desacoplado"; else if (r.code) this.detachErr = r.stderr?.trim() || `Desacoplar falló (${r.code})`; })
+      .catch((e) => { this.detachErr = String(e?.message || e); })
+      .finally(() => this.cx.notify());
   }
 
   // window.close deja el proceso vivo y sin ventana, así que la copia desacoplada termina su propio proceso.
@@ -796,7 +799,7 @@ export default class MissionBoard extends View {
           .child(`${needs} te necesita${needs > 1 ? "n" : ""}`)))
         .child(div().flex_1())
         .when(loading > 0 || total === 0, (e) => e.child(div().flex_none().text_size(11).text_color(t.dim).frames(SPIN, 90)))
-        .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(summary))
+        .child(div().min_w(0).truncate().text_size(11).text_color(this.detachErr ? t.blocked : t.dim).child(this.detachErr || summary))
         .child(this.toggle(t, tab))
         .when(!this.detached, (e) => e.child(div().id("detach").flex_none().px(8).py(3).rounded(5).bg(t.raised)
           .text_size(11).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
