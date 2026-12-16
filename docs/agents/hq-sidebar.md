@@ -39,3 +39,4 @@ Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec 
 - **Fichas multilínea.** Las fichas se escriben indentadas. Leerlas por línea las corta, por eso el `python3` devuelve todo en un JSON.
 - **La ficha de una terminal es la de `creada` más nueva.** Una sesión vieja que se sigue actualizando no tapa a la nueva.
 - **Una sesión con `espera` nunca va a pausa.**
+- **Ir a una sesión es `pane.focus`, no `agent.focus`.** `agent.focus` solo elige el agente de un bloque `agent` y no cambia de space ni de tab. Si la vista de proyecto está activa, primero se vuelve al origen.

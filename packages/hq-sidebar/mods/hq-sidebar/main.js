@@ -134,7 +134,7 @@ export default class HqSidebar extends View {
 
   fila(s, t, extra) {
     return v_flex().id(`s-${s.address}`).mx(6).px(8).py(4).rounded(6).cursor_pointer()
-      .hover((x) => x.bg(t.hover)).on_click(() => run("agent.focus", { terminal: s.address }))
+      .hover((x) => x.bg(t.hover)).on_click((_e, cx) => cx.spawn(async () => this.irA(s.address)))
       .child(h_flex().gap(7).items_center()
         .child(div().size(7).rounded(4).flex_none().bg(this.colorEstado(s, t)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(s.titulo))
@@ -158,6 +158,13 @@ export default class HqSidebar extends View {
       if (abierto) for (const s of p.pausadas) out.push(div().pl(12).child(this.fila(s, t)));
     }
     return out;
+  }
+
+  // pane.focus cambia de space y tab (agent.focus solo elige el agente de un bloque agent).
+  // En la vista de proyecto el área principal son columnas fijas: primero se vuelve al origen.
+  async irA(address) {
+    if (shared("layout") === NOMBRE) await this.volver();
+    try { await run("pane.focus", { terminal: address }); } catch { /* terminal cerrada */ }
   }
 
   clickProyecto(p, cx) {
