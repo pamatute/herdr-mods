@@ -51,6 +51,17 @@ export function prsFor(slug, prs) {
     .sort((a, b) => b.number - a.number);
 }
 
+export function prIndex(prs) {
+  const out = new Map();
+  for (const p of prs) {
+    const line = planLine(p.body);
+    const slugs = new Set([p.headRefName?.startsWith("feat/") ? p.headRefName.slice(5) : null, line ? slugOf(line) : null]);
+    for (const s of slugs) if (s) (out.get(s) ?? out.set(s, []).get(s)).push(p);
+  }
+  for (const list of out.values()) list.sort((a, b) => b.number - a.number);
+  return out;
+}
+
 export function mergePlans(main, worktrees, prs) {
   const bySlug = new Map(main.map((p) => [p.slug, p]));
   for (const list of worktrees) for (const p of list) bySlug.set(p.slug, p);
@@ -213,8 +224,14 @@ export function planMark(p, now, o) {
   const last = times.length ? Math.max(...times) : slugMs(p.slug);
   const age = last === null ? null : now - last;
   if ((hasLedger || hasPr) && age !== null && age > o.idleDays * DAY) return { mark: "auditar", noGh };
-  if (!hasLedger && !hasPr && any === "no" && age !== null && age > o.staleDays * DAY) return { mark: "obsoleto", noGh };
+  if ((p.status === "draft" || p.status === "approved") && !hasLedger && !hasPr && any === "no" && age !== null && age > o.staleDays * DAY) return { mark: "obsoleto", noGh };
   return { mark: null, noGh };
+}
+
+export function migrateView(stored, flotaExiste) {
+  if (stored === "board" || stored === "list") return { view: "plans", plansView: stored };
+  if (stored === "plans" || stored === "prs") return { view: stored, plansView: null };
+  return { view: flotaExiste ? "sessions" : "plans", plansView: null };
 }
 
 // Los handles de timers, tareas y watchers de una vista, para cancelarlos juntos, y la generación

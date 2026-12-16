@@ -6,7 +6,7 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 
 | Archivo | Qué hace |
 |---|---|
-| `main.js` | La vista. Encuentra repos, programa las lecturas, junta los datos en tarjetas y dibuja tablero, lista y PRs. También abre y cierra la ventana desacoplada |
+| `main.js` | La vista. Encuentra repos, programa las lecturas, junta los datos en tarjetas y dibuja las pestañas Sesiones, Planes (tablero o lista) y PRs. También abre y cierra la ventana desacoplada |
 | `plan.js` | La ventana del plan. La misma vista del mod la usa cuando recibe `props().plan`: titular, agentes, línea de tiempo, navegación y evolución por task |
 | `model.js` | Funciones puras: estado de cada tarjeta, título y fecha del plan, unión de planes con PRs, grupos de PRs y bloqueos |
 | `read.js` | Lecturas con un `run` inyectado: un `sh` por checkout que junta planes, ledgers y el lock, `git worktree list`, `gh pr list` y `linkedCwds`, que vincula agentes de otra carpeta con un plan. No importa `herdr`, así los tests le pasan un falso |
@@ -15,7 +15,12 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 
 ## Estado
 
-- `localStorage` `mission-board.view`: la vista elegida (`board`, `list` o `prs`).
+- `localStorage` `mission-board.view`: la pestaña (`sessions`, `plans` o `prs`), y `mission-board.plansView`: `board` o `list` dentro de Planes. Un `board` o `list` viejo en `view` pasa a `plans` con ese `plansView` (`migrateView`). Sin preferencia, Sesiones si existe la carpeta de flota. Sin la carpeta, la pestaña Sesiones no aparece y un `sessions` guardado se ve como Planes sin borrarse.
+- Props: `flota` (carpeta de fichas y temas, `~/.local/share/flota` por defecto, con `~` expandido), `staleDays` (30) y `idleDays` (14), los umbrales de las marcas.
+- Cada item lleva `mark` y `noGh` de `planMark`, solo si tiene archivo del plan, y `repoSlug` del `origin` de su repo. Los que `cardState` oculta y tienen marca van a la columna Para revisar.
+- `this.merged` guarda por repo los PRs mergeados sin fecha (`readMerged`, tope de 200). `collect()` los une con los de `readPrs` por número. Hecho y las marcas salen de esa unión.
+- `this.cand` guarda por `<checkout>:<slug>` el resultado de `candidatePrs`: 24 h si respondió todo, 10 min si quedó algo `unknown`. La cola se arma en `collect()` con los planes sin mergeado conocido (la lista de mergeados llegó a 200 o falló) y los candidatos a "¿obsoleto?".
+- `this.flota` es el resultado de `keepGood`: últimas fichas y temas buenos, y el aviso de lectura fallida. `this.sess` tiene las columnas por tema y los planes sin sesión, calculados en `collect()` y cuando cambian los agentes.
 - Las secciones plegadas viven en memoria y arrancan con Planificado y Borradores plegados.
 - La prop `plan` marca una copia abierta como ventana del plan (`openOverlay` con `kind: "window"` y `key: "mission-board-plan"`). Trae ruta del plan, worktree, checkout principal, carpeta del ledger y el PR. Esa copia no lee repos, solo su plan y su ledger.
 - `this.linked` guarda, por `<checkout>:<slug>`, las carpetas de agentes vinculados. Se recalcula cada 30 s y solo para planes con movimiento en las últimas dos horas.
@@ -26,7 +31,9 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 
 ## Ritmo de lectura
 
-- Un timer cada 3 s decide. Lee repos cada 10 s y PRs cada 60 s, y además cuando cambia algo en una carpeta vigilada con `watchFolder`.
+- Un timer cada 3 s decide. Lee repos cada 10 s y PRs abiertos y cerrados cada 60 s, y además cuando cambia algo en una carpeta vigilada con `watchFolder`. Los mergeados, cada 10 minutos por repo, dentro de la lectura de PRs.
+- Cada 10 s mira si existe la carpeta de flota, aunque Sesiones no se vea. Fichas y temas se leen en ese mismo paso solo con Sesiones a la vista, y al elegir la pestaña.
+- Cada 10 s sale una consulta de la cola de `candidatePrs`, de a una, por el tope de búsquedas de GitHub.
 - Si el bloque no se ve, nada se lee (`this.away`). Se ve si la ventana es visible y, cuando el board es parte del layout, si ningún nodo lo esconde. Una copia abierta como overlay o desacoplada cuenta siempre como visible.
 - Un repo sin PRs leídos dispara la lectura de PRs aunque no hayan pasado 60 s. Los spaces llegan unos segundos después de abrir la ventana y la primera lectura puede no ver ningún repo.
 
