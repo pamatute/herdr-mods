@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
-import { remember, readRepo, readPrs, readMerged, candidatePrs } from "./read.js";
+import { remember, readRepo, readPrs, readMerged, candidatePrs, leerFlota } from "./read.js";
 
 const fakeRun = (table) => async (cmd, args) => {
   const r = table[cmd];
@@ -90,4 +90,30 @@ test("candidatePrs: consulta fallida o llena no descarta", async () => {
   const llena = Array.from({ length: 50 }, (_, i) => pr(i + 10));
   deepEqual(await candidatePrs("/r", "p", ghRun({ list: [linked] }, { list: llena })), { any: "yes", merged: "yes" });
   deepEqual(await candidatePrs("/r", "p", ghRun({ list: [] }, { list: llena })), { any: "unknown", merged: "unknown" });
+});
+
+test("readRepo trae el owner/repo de origin una sola vez", async () => {
+  let remotes = 0;
+  const run = fakeRun({ "sh": (args) => ({ code: 0, stdout: args[1].startsWith("test") ? "yes\n" : "" }),
+    "git": (args) => args.includes("remote") ? (remotes++, { code: 0, stdout: "git@github.com:o/r.git\n", stderr: "" }) : { code: 0, stdout: "worktree /r\nHEAD abc\nbranch refs/heads/main\n", stderr: "" } });
+  const a = await readRepo("/r", run, undefined, 1000);
+  equal(a.repoSlug, "o/r");
+  equal((await readRepo("/r", run, a, 2000)).repoSlug, "o/r");
+  equal(remotes, 1);
+  equal((await readRepo("/r", fakeRun({ "sh": { code: 0, stdout: "yes\n" }, "git": { code: 128, stderr: "x" } }), undefined, 1)).repoSlug, null);
+});
+const ficha = JSON.stringify({ v: 1, session: "s", estado: "activa" });
+const flota = (o) => fakeRun({
+  sh: { code: o.sh ?? 0 },
+  python3: o.py ?? { code: 0, stdout: JSON.stringify({ ok: true, archivos: { "a.json": ficha } }) },
+  cat: o.cat ?? { code: 0, stdout: "[]" },
+});
+test("leerFlota con carpeta ausente da existe false", async () => {
+  equal((await leerFlota(flota({ sh: 1 }), "/f")).existe, false);
+});
+test("leerFlota falla por parte", async () => {
+  const r = await leerFlota(flota({ cat: { code: 0, stdout: "{" } }), "/f");
+  equal(r.existe, true); equal(r.fichas.ok, true); equal(r.fichas.data.length, 1); equal(r.temas.ok, false);
+  const p = await leerFlota(flota({ py: { code: 0, stdout: JSON.stringify({ ok: false }) } }), "/f");
+  equal(p.fichas.ok, false); equal(p.temas.ok, true); equal(p.temas.text, "[]");
 });
