@@ -567,8 +567,9 @@ export default class MissionBoard extends View {
     return v_flex().flex_1().min_h(0)
       .when(empty.length > 0, (e) => e.child(div().flex_none().px(14).pt(8).text_size(11).text_color(t.dim)
         .child(`Vacías: ${empty.join(", ")}`)))
-      .child(h_flex().items_start().id("board-scroll").flex_1().min_h(0).overflow_scrollbar()
-        .child(h_flex().flex_none().items_start().gap(14).p(12).children(full.map(column))));
+      .child(h_flex().id("board-x").flex_1().min_h(0).overflow_x_scrollbar()
+        .child(v_flex().id("board-scroll").flex_none().h_full().overflow_y_scrollbar()
+          .child(h_flex().flex_none().items_start().gap(14).p(12).children(full.map(column)))));
   }
 
   listView(cards, t, now) {
@@ -682,9 +683,10 @@ export default class MissionBoard extends View {
     return v_flex().flex_1().min_h(0)
       .when(!!aviso, (e) => e.child(div().flex_none().px(14).pt(8).text_size(11).text_color(t.ansi3)
         .child(aviso === "fichas" ? "No se pudieron leer las fichas" : "No se pudieron leer los temas")))
-      .child(h_flex().items_start().id("sessions-scroll").flex_1().min_h(0).overflow_scrollbar()
-        .child(all.length ? h_flex().flex_none().items_start().gap(14).p(12).children(all)
-          : div().p(12).text_size(12).text_color(t.dim).child("No hay sesiones vivas")));
+      .child(h_flex().id("sessions-x").flex_1().min_h(0).overflow_x_scrollbar()
+        .child(v_flex().id("sessions-scroll").flex_none().h_full().overflow_y_scrollbar()
+          .child(all.length ? h_flex().flex_none().items_start().gap(14).p(12).children(all)
+            : div().p(12).text_size(12).text_color(t.dim).child("No hay sesiones vivas"))));
   }
 
   auditBar(t) {

@@ -55,7 +55,7 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 - **Controles que frenan el arrastre.** La ventana del plan se arrastra con cualquier click que el mod no frene, así que cada botón llama a `cx.stop_propagation()` en `on_mouse_down` (`PlanWindow.button`).
 - **Vínculo por sesión, no por carpeta.** El orquestador de superpowers suele correr en otra carpeta que el worktree del plan. `linkedCwds` busca el slug en las sesiones recientes de Claude Code de cada carpeta candidata. Codex y otros agentes solo se vinculan por carpeta.
 - **Te necesitan va primero.** Una sesión bloqueada o con `ficha.espera` va a la columna "Te necesitan" y no a la de su tema, igual que en `hq-sidebar`. Las bloqueadas van primero y después las que esperan, por `espera.desde`.
-- **El scroll del board y de Sesiones es un `h_flex().items_start()`.** Con un `div()` las columnas largas de Sesiones no escroleaban.
+- **Scroll en dos áreas anidadas.** El board y Sesiones escrolean con un `overflow_x_scrollbar` afuera y un `overflow_y_scrollbar` adentro. Con un solo `overflow_scrollbar` en los dos ejes, el contenido medía lo mismo que el área visible y las columnas largas no escroleaban.
 - **Un PR ready gana sobre el status del plan.** El plan suele cerrarse en la rama antes del merge, así que un PR abierto y no draft pone la tarjeta en Para mergear.
 
 ## Cómo probar
