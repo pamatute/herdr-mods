@@ -22,7 +22,7 @@ export function planStatus(text) {
 }
 
 export function planLine(body) {
-  const m = /^Plan:\s*(\S+)/m.exec(body || "");
+  const m = /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Plan:(?:\*\*)?[ \t]*`?([^\s`*]+)/m.exec(body || "");
   return m ? m[1] : null;
 }
 
@@ -49,6 +49,17 @@ export function prsFor(slug, prs) {
   return prs
     .filter((p) => p.headRefName === "feat/" + slug || (planLine(p.body) && slugOf(planLine(p.body)) === slug))
     .sort((a, b) => b.number - a.number);
+}
+
+export function prIndex(prs) {
+  const out = new Map();
+  for (const p of prs) {
+    const line = planLine(p.body);
+    const slugs = new Set([p.headRefName?.startsWith("feat/") ? p.headRefName.slice(5) : null, line ? slugOf(line) : null]);
+    for (const s of slugs) if (s) (out.get(s) ?? out.set(s, []).get(s)).push(p);
+  }
+  for (const list of out.values()) list.sort((a, b) => b.number - a.number);
+  return out;
 }
 
 export function mergePlans(main, worktrees, prs) {
@@ -194,4 +205,50 @@ export function taskState(n, progress, task) {
   if (progress?.done.includes(n) || (task?.steps > 0 && task.stepsDone === task.steps)) return "done";
   if (progress?.current === n) return "current";
   return "pending";
+}
+
+export function slugMs(slug) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(slug || "");
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : null;
+}
+
+export function planMark(p, now, o) {
+  if (p.status === "done" || p.status === "archived") return { mark: null, noGh: false };
+  const { merged, any } = p.gh;
+  const noGh = merged === "unknown" || any === "unknown";
+  const hasLedger = p.ledgerDone !== null, hasPr = p.prOpenUpdatedAt !== null;
+  const ids = new Set(p.taskIds), ledger = new Set(p.ledgerDone || []);
+  const ledgerComplete = ids.size > 0 && ids.size === ledger.size && [...ids].every((n) => ledger.has(n));
+  if (merged === "yes" || (p.steps.total > 0 && p.steps.done === p.steps.total) || ledgerComplete) return { mark: "parece-hecho", noGh };
+  const times = [p.ledgerMtime, p.prOpenUpdatedAt].filter((t) => t !== null);
+  const last = times.length ? Math.max(...times) : slugMs(p.slug);
+  const age = last === null ? null : now - last;
+  if ((hasLedger || hasPr) && age !== null && age > o.idleDays * DAY) return { mark: "auditar", noGh };
+  if ((p.status === "draft" || p.status === "approved") && !hasLedger && !hasPr && any === "no" && age !== null && age > o.staleDays * DAY) return { mark: "obsoleto", noGh };
+  return { mark: null, noGh };
+}
+
+export function needsGh({ status, listsMerged, localDone, mergedFull, candidate, mergedRead }) {
+  if (status === "done" || status === "archived" || !mergedRead) return false;
+  return (!listsMerged && !localDone && !mergedFull) || candidate;
+}
+
+export function migrateView(stored, flotaExiste) {
+  if (stored === "board" || stored === "list") return { view: "plans", plansView: stored };
+  if (stored === "plans" || stored === "prs") return { view: stored, plansView: null };
+  return { view: flotaExiste ? "sessions" : "plans", plansView: null };
+}
+
+// Los handles de timers, tareas y watchers de una vista, para cancelarlos juntos, y la generación
+// de cada carga para descartar las que resuelven después de otra más nueva o de dispose().
+export function tracker() {
+  const handles = new Set();
+  let gen = 0;
+  return {
+    add(h) { handles.add(h); return h; },
+    drop(h) { handles.delete(h); },
+    next() { return ++gen; },
+    current(g) { return g === gen; },
+    dispose() { gen++; for (const h of handles) h.cancel(); handles.clear(); },
+  };
 }

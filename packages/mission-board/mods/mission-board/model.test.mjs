@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import { equal, deepEqual } from "node:assert/strict";
 import { countTasks, parseLedger, planStatus, planLine, slugOf, normalizePr, mtimeMs, prsFor,
-  mergePlans, pickPane, cardState, looseBlocked, toClean } from "./model.js";
+  mergePlans, pickPane, cardState, looseBlocked, toClean, slugMs, planMark, tracker, migrateView, prIndex, needsGh } from "./model.js";
 
 const H = 3600e3, NOW = Date.parse("2026-11-17T12:00:00Z");
 test("countTasks", () => equal(countTasks("### Task 1: A\n## x\n### Task 2: B\n### Taskless"), 2));
@@ -11,6 +11,15 @@ test("parseLedger", () => deepEqual(parseLedger(
 test("lock waiting", () => equal(parseLedger("Migration lock: waiting (feat/b)").lockWaiting, true));
 test("planStatus", () => { equal(planStatus("---\ntitle: x\nstatus: approved\n---\n# x"), "approved"); equal(planStatus("# sin fm"), null); });
 test("planLine", () => equal(planLine("Plan: ai_docs/plans/2026-11-17-a.md\n\nresto"), "ai_docs/plans/2026-11-17-a.md"));
+test("planLine acepta viñeta, backticks y negrita, y rechaza prosa", () => {
+  const p = "ai_docs/plans/2026-12-01-a.md";
+  equal(planLine("## Resumen\n- Plan: `" + p + "`\notro"), p);
+  equal(planLine("* **Plan:** `" + p + "`"), p);
+  equal(planLine("Plan: " + p), p);
+  equal(planLine("Planificado: x"), null);
+  equal(planLine("Seguimos el plan: x y el plan de otro"), null);
+  equal(planLine("Ver el Plan: " + p), null);
+});
 test("slugOf", () => equal(slugOf("ai_docs/plans/2026-11-17-a.md"), "2026-11-17-a"));
 test("normalize real inputs", () => {
   equal(normalizePr({ mergedAt: "2026-11-15T10:00:00Z", closedAt: "" }).mergedAt, Date.parse("2026-11-15T10:00:00Z"));
@@ -124,4 +133,98 @@ test("taskState", () => {
   equal(taskState(1, null), "pending");
   equal(taskState(5, null, { steps: 2, stepsDone: 2 }), "done");
   equal(ledgerByTask("Task 2: implementer DONE en abc. Review despachado").tasks.get(2)[0].kind, "report");
+});
+
+const DAYMS = 24 * H, MNOW = Date.parse("2026-12-16T12:00:00Z"), MO = { staleDays: 30, idleDays: 14 };
+const mp = (o = {}) => ({ status: "approved", steps: { done: 0, total: 0 }, taskIds: [1, 2, 3], ledgerDone: null, ledgerMtime: null,
+  prOpenUpdatedAt: null, isDraftPr: false, slug: "2026-12-10-x", gh: { merged: "no", any: "no" }, ...o });
+const mark = (o) => planMark(mp(o), MNOW, MO).mark;
+test("slugMs", () => { equal(slugMs("2026-10-01-x"), Date.UTC(2026, 9, 1)); equal(slugMs("sin-fecha"), null); });
+test("planMark done y archived sin marca", () => {
+  for (const status of ["done", "archived"]) deepEqual(planMark(mp({ status, gh: { merged: "yes", any: "yes" } }), MNOW, MO), { mark: null, noGh: false });
+});
+test("planMark PR mergeado", () => equal(mark({ status: "draft", gh: { merged: "yes", any: "yes" } }), "parece-hecho"));
+test("planMark steps completos", () => {
+  equal(mark({ steps: { done: 4, total: 4 } }), "parece-hecho");
+  equal(mark({ steps: { done: 0, total: 0 } }), null);
+});
+test("planMark ledger completo como conjunto", () => {
+  equal(mark({ ledgerDone: [3, 1, 2] }), "parece-hecho");
+  equal(mark({ ledgerDone: [1, 1, 2, 3] }), "parece-hecho");
+  for (const ledgerDone of [[1, 2], [1, 2, 3, 4], [1, 2, 5]]) equal(mark({ ledgerDone }), null);
+  equal(mark({ taskIds: [], ledgerDone: [] }), null);
+});
+test("planMark auditar", () => {
+  const old = { ledgerDone: [1], ledgerMtime: MNOW - 15 * DAYMS };
+  equal(mark(old), "auditar");
+  equal(mark({ ...old, prOpenUpdatedAt: MNOW - DAYMS }), null);
+  equal(mark({ ledgerDone: [1], ledgerMtime: MNOW - 13 * DAYMS }), null);
+  equal(mark({ slug: "sin-fecha" }), null);
+});
+test("planMark obsoleto y noGh", () => {
+  const p = { slug: "2026-10-01-x" };
+  equal(mark(p), "obsoleto");
+  deepEqual(planMark(mp({ ...p, gh: { merged: "unknown", any: "unknown" } }), MNOW, MO), { mark: null, noGh: true });
+  deepEqual(planMark(mp({ steps: { done: 3, total: 3 }, gh: { merged: "unknown", any: "unknown" } }), MNOW, MO), { mark: "parece-hecho", noGh: true });
+  equal(mark({ ...p, gh: { merged: "no", any: "yes" } }), null);
+  equal(mark({ slug: "2026-12-10-x" }), null);
+});
+test("planMark obsoleto solo en draft o approved", () => {
+  for (const status of ["draft", "approved"]) equal(mark({ status, slug: "2026-10-01-x" }), "obsoleto");
+  for (const status of [null, "in-progress"]) equal(mark({ status, slug: "2026-10-01-x" }), null);
+});
+test("planMark precedencia", () => equal(mark({ steps: { done: 1, total: 1 }, ledgerDone: [1], ledgerMtime: MNOW - 20 * DAYMS }), "parece-hecho"));
+
+const handle = () => ({ n: 0, cancel() { this.n++; } });
+test("tracker cancela cada handle una vez y descarta las generaciones viejas", () => {
+  const tr = tracker(), a = tr.add(handle()), b = tr.add(handle()), c = tr.add(handle());
+  tr.drop(c);
+  equal(tr.current(0), true);
+  const g = tr.next();
+  equal(tr.current(g), true); equal(tr.current(g - 1), false);
+  tr.dispose(); tr.dispose();
+  deepEqual([a.n, b.n, c.n], [1, 1, 0]);
+  equal(tr.current(g), false);
+});
+test("tracker: una carga diferida que resuelve después de next() no aplica su resultado", async () => {
+  const tr = tracker(), applied = [];
+  let release;
+  const slow = new Promise((r) => { release = r; });
+  const load = async (value, wait) => { const gen = tr.next(); const v = await wait; if (tr.current(gen)) applied.push(v ?? value); };
+  const first = load("viejo", slow);
+  await load("nuevo", Promise.resolve());
+  release("viejo"); await first;
+  deepEqual(applied, ["nuevo"]);
+  const late = load("tarde", slow); tr.dispose(); await late;
+  deepEqual(applied, ["nuevo"]);
+});
+
+test("migrateView", () => {
+  deepEqual(migrateView("list", true), { view: "plans", plansView: "list" });
+  deepEqual(migrateView("board", false), { view: "plans", plansView: "board" });
+  deepEqual(migrateView(null, true), { view: "sessions", plansView: null });
+  deepEqual(migrateView(null, false), { view: "plans", plansView: null });
+  deepEqual(migrateView("sessions", false), { view: "plans", plansView: null });
+  deepEqual(migrateView("sessions", true), { view: "sessions", plansView: null });
+  deepEqual(migrateView("plans", true), { view: "plans", plansView: null });
+  deepEqual(migrateView("prs", false), { view: "prs", plansView: null });
+});
+test("prIndex da lo mismo que prsFor para cada slug", () => {
+  const prs = [{ number: 1, headRefName: "feat/a", body: "" }, { number: 3, headRefName: "x", body: "- Plan: `ai_docs/plans/a.md`" },
+    { number: 2, headRefName: "feat/b", body: "Plan: ai_docs/plans/b.md" }, { number: 4, headRefName: "main", body: "" }];
+  const idx = prIndex(prs);
+  for (const slug of ["a", "b", "c"]) deepEqual(idx.get(slug) ?? [], prsFor(slug, prs));
+});
+test("needsGh: done y archived nunca van a la cola", () => {
+  const sin = { listsMerged: false, localDone: false, mergedFull: false, candidate: false, mergedRead: true };
+  for (const status of ["done", "archived"]) equal(needsGh({ ...sin, status, candidate: true }), false);
+  equal(needsGh({ ...sin, status: "draft" }), true);
+  equal(needsGh({ ...sin, status: "draft", mergedFull: true }), false);
+  equal(needsGh({ ...sin, status: "draft", mergedFull: true, candidate: true }), true);
+  equal(needsGh({ ...sin, status: "draft", listsMerged: true }), false);
+});
+test("needsGh: sin la primera lectura de mergeados no se encola", () => {
+  const base = { status: "draft", listsMerged: false, localDone: false, mergedFull: false, candidate: true };
+  equal(needsGh({ ...base, mergedRead: false }), false);
+  equal(needsGh({ ...base, mergedRead: true }), true);
 });

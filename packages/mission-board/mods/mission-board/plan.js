@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { readTextFile, watchFolder, exec, run, theme, terminals, closeOverlay, props, appHome } from "herdr";
-import { parsePlan, parseLedger, ledgerByTask, taskTimes, taskState } from "./model.js";
+import { parsePlan, parseLedger, ledgerByTask, taskTimes, taskState, tracker } from "./model.js";
 import { linkedCwds } from "./read.js";
 
 const SPIN = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -18,8 +18,10 @@ const ENTRY = { done: ["✓", "hecha"], dispatch: ["→", "despachada"], report:
   ruling: ["§", "ruling"], minor: ["·", "menor"], note: ["·", "nota"] };
 
 export class PlanWindow {
-  constructor(p, cx) {
+  constructor(p, cx, opts = {}) {
     this.p = p;
+    this.onClose = opts.onClose ?? null; this.onDetach = opts.onDetach ?? null;
+    this.track = tracker(); this.alive = true;
     this.sections = []; this.ledger = null; this.times = { times: new Map(), pace: null };
     this.progress = null; this.selected = null; this.beat = false; this.loadedAt = null;
     this.handle = cx.focus_handle();
@@ -27,37 +29,54 @@ export class PlanWindow {
     this.load(cx);
     for (const dir of [this.p.ledgerDir, this.p.path.replace(/\/[^/]+$/, "")].filter(Boolean)) this.follow(dir, cx);
     // El latido de la task en curso y el estado de los agentes, que cambian sin tocar archivos.
-    cx.timer.every(1000, (cx) => { this.beat = !this.beat; cx.notify(); });
-    cx.timer.every(30000, (cx) => this.load(cx));
-    cx.spawn(async () => { this.mainHome = (await readTextFile(appHome() + "/main-home"))?.trim() || null; });
+    this.track.add(cx.timer.every(1000, (cx) => { this.beat = !this.beat; cx.notify(); }));
+    this.track.add(cx.timer.every(30000, (cx) => this.load(cx)));
+    this.track.add(cx.spawn(async () => { this.mainHome = (await readTextFile(appHome() + "/main-home"))?.trim() || null; }));
   }
 
+  dispose() { this.alive = false; this.track.dispose(); this.handle.release(); }
+
   follow(dir, cx) {
-    cx.spawn(async (cx) => {
-      try { for (;;) { await watchFolder(dir); this.load(cx); } } catch { /* la carpeta ya no está */ }
-    });
+    let task;
+    task = this.track.add(cx.spawn(async (cx) => {
+      try {
+        while (this.alive) {
+          const w = this.track.add(watchFolder(dir));
+          try { await w; } finally { this.track.drop(w); }
+          if (this.alive) this.load(cx);
+        }
+      } catch { /* la carpeta ya no está */ } finally { this.track.drop(task); }
+    }));
   }
 
   load(cx) {
-    cx.spawn(async (cx) => {
-      await cx.sleep(0);
-      const text = await readTextFile(this.p.path);
-      if (text !== null) this.sections = parsePlan(text);
-      if (this.p.ledgerDir) {
-        const led = await readTextFile(this.p.ledgerDir + "/progress.md");
-        if (led !== null) { this.ledger = ledgerByTask(led); this.progress = parseLedger(led); }
-        const st = await exec("sh", ["-c", 'stat -f "%m %N" "$1"/task-*.md 2>/dev/null', "_", this.p.ledgerDir]).catch(() => null);
-        if (st?.code === 0) this.times = taskTimes(st.stdout);
-      }
-      this.linked = await linkedCwds(this.p.slug, this.candidates(), (c, a) => exec(c, a, { timeout: 20000 }));
-      this.loadedAt = Date.now();
-      if (!this.selected || !this.sections.some((s) => s.id === this.selected)) {
-        const cur = this.progress?.current;
-        this.selected = (cur !== null && cur !== undefined && this.sections.some((s) => s.id === `task-${cur}`))
-          ? `task-${cur}` : this.sections[0]?.id ?? null;
-      }
-      cx.notify();
-    });
+    const gen = this.track.next();
+    let task;
+    task = this.track.add(cx.spawn(async (cx) => {
+      try {
+        await cx.sleep(0);
+        const text = await readTextFile(this.p.path);
+        if (!this.track.current(gen)) return;
+        if (text !== null) this.sections = parsePlan(text);
+        if (this.p.ledgerDir) {
+          const led = await readTextFile(this.p.ledgerDir + "/progress.md");
+          if (!this.track.current(gen)) return;
+          if (led !== null) { this.ledger = ledgerByTask(led); this.progress = parseLedger(led); }
+          const st = await exec("sh", ["-c", 'stat -f "%m %N" "$1"/task-*.md 2>/dev/null', "_", this.p.ledgerDir]).catch(() => null);
+          if (!this.track.current(gen)) return;
+          if (st?.code === 0) this.times = taskTimes(st.stdout);
+        }
+        this.linked = await linkedCwds(this.p.slug, this.candidates(), (c, a) => exec(c, a, { timeout: 20000 }));
+        if (!this.track.current(gen)) return;
+        this.loadedAt = Date.now();
+        if (!this.selected || !this.sections.some((s) => s.id === this.selected)) {
+          const cur = this.progress?.current;
+          this.selected = (cur !== null && cur !== undefined && this.sections.some((s) => s.id === `task-${cur}`))
+            ? `task-${cur}` : this.sections[0]?.id ?? null;
+        }
+        cx.notify();
+      } finally { this.track.drop(task); }
+    }));
   }
 
   tasks() { return this.sections.filter((s) => s.kind === "task"); }
@@ -87,7 +106,7 @@ export class PlanWindow {
     else run("agent.focus", { terminal: address });
   }
 
-  close() { closeOverlay(props().overlay); }
+  close() { this.onClose ? this.onClose() : closeOverlay(props().overlay); }
 
   move(by, cx) {
     const i = this.sections.findIndex((s) => s.id === this.selected);
@@ -97,7 +116,7 @@ export class PlanWindow {
 
   key(e, cx) {
     const k = e.key;
-    if (k === "escape") { cx.stop_propagation(); this.close(); }
+    if (k === "escape") { if (this.onClose && !this.handle.is_focused()) return; cx.stop_propagation(); this.close(); }
     else if (k === "down" || k === "j") { cx.stop_propagation(); this.move(1, cx); }
     else if (k === "up" || k === "k") { cx.stop_propagation(); this.move(-1, cx); }
   }
@@ -121,6 +140,8 @@ export class PlanWindow {
         .text_size(11).text_color(t.accent).hover((s) => s.bg(t.hover))
         .child(`PR #${pr.number}${pr.isDraft ? " draft" : ""}`)
         .when(!!check, (e) => e.child(div().text_color(check[1]).child(check[0]))), () => exec("open", [pr.url]))))
+      .when(!!this.onDetach, (e) => e.child(this.button("detach", div().flex_none().px(8).py(3).rounded(5).bg(t.raised)
+        .text_size(11).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).child("⧉ Desacoplar"), () => this.onDetach())))
       .child(this.button("close", div().flex_none().px(8).py(3).rounded(5).text_size(12).text_color(t.muted)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).child("✕"), () => this.close()));
   }
@@ -233,6 +254,6 @@ export class PlanWindow {
         .child(this.nav(t))
         .child(this.content(t)))
       .child(div().flex_none().px(20).py(6).border_t(1).border_color(t.border).text_size(10).text_color(t.dim)
-        .child("↑ ↓ para moverte entre secciones  ·  Esc cierra  ·  se actualiza solo cuando cambia el plan o el ledger"));
+        .child(`↑ ↓ para moverte entre secciones  ·  ${this.onClose ? "Esc cierra con el foco en el plan" : "Esc cierra"}  ·  se actualiza solo cuando cambia el plan o el ledger`));
   }
 }

@@ -1,5 +1,6 @@
 // Lecturas del panel, sin imports de herdr: `run` es exec en el mod y un falso en los tests.
-import { normalizePr, slugOf, mtimeMs } from "./model.js";
+import { normalizePr, prsFor, slugOf, mtimeMs } from "./model.js";
+import { parseFicha, parseTemas, repoSlug } from "./sessions.js";
 
 export function remember(prev, result, now) {
   if (result.ok) return { data: result.data, at: now, staleSince: null, err: null };
@@ -50,8 +51,13 @@ export async function readRepo(repo, run, prev, now) {
   if (exists.code === 0 && exists.stdout.trim() === "no") return { gone: true };
   if (exists.code !== 0 || exists.stdout.trim() !== "yes") {
     const err = { ok: false, err: exists.stderr || "no se pudo leer la carpeta" };
-    return { worktrees: remember(prev?.worktrees, err, now), checkouts: remember(prev?.checkouts, err, now) };
+    return { worktrees: remember(prev?.worktrees, err, now), checkouts: remember(prev?.checkouts, err, now), repoSlug: prev?.repoSlug };
   }
+  // ponytail: undefined = sin consultar, null = consultado y sin origin
+  const slug = prev?.repoSlug !== undefined ? prev.repoSlug : await attempt(async () => {
+    const r = await run("git", ["-C", repo, "remote", "get-url", "origin"]);
+    return r.code === 0 ? repoSlug(r.stdout) : null;
+  }).then((x) => (typeof x === "string" ? x : null));
   const wt = await attempt(async () => {
     const r = await run("git", ["-C", repo, "worktree", "list", "--porcelain"]);
     return r.code === 0 ? { ok: true, data: parseWorktrees(r.stdout) } : { ok: false, err: r.stderr.trim() };
@@ -66,16 +72,15 @@ export async function readRepo(repo, run, prev, now) {
     }
     return { ok: true, data };
   }) : wt;
-  return { worktrees, checkouts: remember(prev?.checkouts, co, now) };
+  return { worktrees, checkouts: remember(prev?.checkouts, co, now), repoSlug: slug };
 }
 
 const FIELDS = "number,title,url,isDraft,state,headRefName,headRefOid,body,mergedAt,closedAt";
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 export async function readPrs(repo, run, prev, now) {
-  // Los checks solo importan en PRs abiertos, y pedirlos en los cerrados engorda la respuesta.
+  // Los checks solo importan en PRs abiertos, y pedirlos en los cerrados engorda la respuesta. Los mergeados llegan por readMerged.
   const queries = [["--state", "open", "--json", FIELDS + ",statusCheckRollup,reviewDecision,reviewRequests,author,mergeable,additions,deletions,updatedAt"],
-    ["--state", "merged", "--search", `merged:>=${day(now - 7 * 864e5)}`, "--json", FIELDS],
     ["--state", "closed", "--search", `closed:>=${day(now - 30 * 864e5)}`, "--json", FIELDS]];
   const result = await attempt(async () => {
     let all = [], incomplete = false;
@@ -90,6 +95,31 @@ export async function readPrs(repo, run, prev, now) {
     return { ok: true, data: { prs: all.filter((p) => !seen.has(p.number) && seen.add(p.number)), incomplete } };
   });
   return remember(prev, result, now);
+}
+
+export async function readMerged(repo, run, prev, now) {
+  const result = await attempt(async () => {
+    const r = await run("gh", ["pr", "list", "--state", "merged", "--limit", "200", "--json", FIELDS], { cwd: repo });
+    if (r.code !== 0) return { ok: false, err: (r.stderr || r.stdout).trim() };
+    const list = JSON.parse(r.stdout);
+    return { ok: true, data: { prs: list.map(normalizePr), incomplete: list.length >= 200 } };
+  });
+  return remember(prev, result, now);
+}
+
+const CANDIDATES = 50;
+
+export async function candidatePrs(repo, slug, run) {
+  const queries = [["--head", `feat/${slug}`], ["--search", `${slug} in:body`]];
+  const reads = await Promise.all(queries.map((q) => attempt(async () => {
+    const r = await run("gh", ["pr", "list", ...q, "--state", "all", "--limit", String(CANDIDATES), "--json", FIELDS], { cwd: repo });
+    if (r.code !== 0) return { ok: false, err: (r.stderr || r.stdout).trim() };
+    const list = JSON.parse(r.stdout);
+    return { ok: true, full: list.length >= CANDIDATES, linked: prsFor(slug, list.map(normalizePr)) };
+  })));
+  const verdict = (pick) => reads.some((r) => r.ok && r.linked.some(pick)) ? "yes"
+    : reads.every((r) => r.ok && !r.full) ? "no" : "unknown";
+  return { any: verdict(() => true), merged: verdict((p) => p.state === "MERGED") };
 }
 
 // Agentes que trabajan en un plan desde otra carpeta: el orquestador de superpowers suele correr
@@ -108,4 +138,34 @@ export async function linkedCwds(slug, cwds, run) {
   if (!cwds.length) return [];
   const r = await run("sh", ["-c", LINKED, "_", slug, ...cwds]).catch(() => null);
   return r?.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+}
+
+// ponytail: copia del script de hq-sidebar/read.js, cada mod lleva la suya
+const PY = `import json,os,sys
+d=sys.argv[1]
+try:
+  nombres=[n for n in os.listdir(d) if n.endswith('.json') and not n.endswith('.corrupt.json')]
+except OSError:
+  print(json.dumps({'ok':False}));sys.exit()
+out={}
+for n in nombres:
+  try: out[n]=open(os.path.join(d,n),encoding='utf-8').read()
+  except OSError: pass
+print(json.dumps({'ok':True,'archivos':out}))`;
+
+export async function leerFlota(run, dir) {
+  const ex = await attempt(() => run("sh", ["-c", 'test -d "$1"', "_", dir]));
+  if (ex.code !== 0) return { existe: false, fichas: { ok: false }, temas: { ok: false } };
+  const [fichas, temas] = await Promise.all([
+    attempt(async () => {
+      const r = await run("python3", ["-c", PY, `${dir}/fichas`], { timeout: 10_000 });
+      const j = r.code === 0 ? JSON.parse(r.stdout) : null;
+      return j?.ok ? { ok: true, data: Object.values(j.archivos).map(parseFicha).filter(Boolean) } : { ok: false };
+    }),
+    attempt(async () => {
+      const r = await run("sh", ["-c", '[ -f "$1" ] || { echo "[]"; exit 0; }; cat "$1"', "_", `${dir}/temas.json`]);
+      return r.code === 0 && parseTemas(r.stdout) ? { ok: true, text: r.stdout } : { ok: false };
+    }),
+  ]);
+  return { existe: true, fichas, temas };
 }
