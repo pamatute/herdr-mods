@@ -23,7 +23,7 @@ Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec 
 - Un click en un proyecto con sesiones activas escribe `layouts/hq-proyecto.json` (copia del layout de origen con `main` reemplazado) y hace `layout.switch`. El layout de la persona nunca se toca.
 - `localStorage` de la coordinadora: `hq.origen` (nunca `hq-proyecto`), `hq.vista` (`{ space, columnas, ts }`) y `hq.hash`. Origen y vista se guardan recién después de escribir bien, y se reponen si el switch falla.
 - La coordinadora del layout `hq-proyecto` espera `machines()` en `ready`, reconcilia las columnas con las sesiones vivas y vuelve al origen si la vista o el space ya no existen.
-- Cabeceras (`header`) y minis (`mini`) dibujan desde `hq.snapshot`. Una mini pide el intercambio con `setShared("hq.swap", addr)`. ✕ Volver y el comando `hq-sidebar.volver` vuelven al origen.
+- Cabeceras (`header`) y minis (`mini`) dibujan desde `hq.snapshot`. Una mini pide el intercambio con `setShared("hq.swap", addr)`. El comando `hq-sidebar.volver` vuelve al origen. Entrar a la vista selecciona primero el space del proyecto, y `reconciliarVista` guarda la tab activa en `vista.pestana` y vuelve sola cuando cambia. cmd+click (`e.modifiers.platform`) arma la vista con modo `elegidas` y space `*`, y `vivasElegidas` saca las cerradas.
 - Si `hq-proyecto.json` no tiene el hash guardado, no se pisa y aparece un aviso.
 
 ## Ritmo
@@ -39,3 +39,4 @@ Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec 
 - **Fichas multilínea.** Las fichas se escriben indentadas. Leerlas por línea las corta, por eso el `python3` devuelve todo en un JSON.
 - **La ficha de una terminal es la de `creada` más nueva.** Una sesión vieja que se sigue actualizando no tapa a la nueva.
 - **Una sesión con `espera` nunca va a pausa.**
+- **Ir a una sesión es `pane.focus`, no `agent.focus`.** `agent.focus` solo elige el agente de un bloque `agent` y no cambia de space ni de tab. Si la vista de proyecto está activa, primero se vuelve al origen.

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseFicha, normHost, isoMs, sesiones, actividadMs, teNecesitan, enPausa, proyectos, orden, coloresFaltantes, snapshot } from "./model.js";
+import { parseFicha, normHost, isoMs, sesiones, actividadMs, teNecesitan, enPausa, proyectos, orden, coloresFaltantes, snapshot, servidores, resumenPlegado, destinoMover } from "./model.js";
 
 const H = 3600_000;
 const NOW = Date.parse("2026-12-16T18:00:00-03:00");
@@ -103,4 +103,34 @@ test("columnasDe usa activas, si no pausadas", async () => {
   assert.deepEqual(columnasDe({ activas: [{ address: "a" }], pausadas: [{ address: "b" }] }), ["a"]);
   assert.deepEqual(columnasDe({ activas: [], pausadas: [{ address: "b" }] }), ["b"]);
   assert.deepEqual(columnasDe({ activas: [], pausadas: [] }), []);
+});
+
+test("una máquina en maquinas muestra sus spaces y sesiones como proyectos, el resto queda afuera", () => {
+  const sps = [{ id: "s1", name: "A", machine: null }, { id: "o/s2", name: "B", machine: "omarchy" }, { id: "v/s3", name: "C", machine: "vps" }];
+  const ags = [{ address: "t1", space: "s1" }, { address: "omarchy/t2", space: "o/s2", title: "remota" }, { address: "vps/t3", space: "v/s3" }];
+  const ss = sesiones({ agents: ags, terminals: [], spaces: sps, fichas: [], host: "h", maquinas: ["omarchy"] });
+  assert.deepEqual(ss.map((s) => s.address), ["t1", "omarchy/t2"]);
+  const ps = proyectos(ss, sps, Date.now(), 2, ["omarchy"]);
+  assert.deepEqual(ps.map((p) => [p.id, p.maquina]), [["s1", null], ["o/s2", "omarchy"]]);
+  assert.deepEqual(proyectos(ss, sps, Date.now(), 2).map((p) => p.id), ["s1"]);
+});
+
+test("servidores son las máquinas remotas que no van como proyectos, con su estado", () => {
+  const ms = [{ name: null, layout: "ready" }, { name: "omarchy", layout: "ready" }, { name: "vps", layout: "unavailable" }];
+  assert.deepEqual(servidores(ms, ["omarchy"]), [{ nombre: "vps", conectada: false }]);
+});
+
+test("resumenPlegado cuenta activas y en pausa", () => {
+  assert.equal(resumenPlegado({ activas: [1, 2], pausadas: [1] }), "2 · 1 en pausa");
+  assert.equal(resumenPlegado({ activas: [1], pausadas: [] }), "1");
+  assert.equal(resumenPlegado({ activas: [], pausadas: [1] }), "1 en pausa");
+  assert.equal(resumenPlegado({ activas: [], pausadas: [] }), "");
+});
+
+test("destinoMover da la posición 1-based del space sobre el que se suelta, o null", () => {
+  const sps = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  assert.equal(destinoMover(sps, "c", "a"), 1);
+  assert.equal(destinoMover(sps, "a", "c"), 3);
+  assert.equal(destinoMover(sps, "a", "a"), null);
+  assert.equal(destinoMover(sps, "a", "x"), null);
 });

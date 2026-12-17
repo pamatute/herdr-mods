@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { armarProyecto, reconciliar, origenDeVuelta, hash, escribirProyecto } from "./layout.js";
+import { armarProyecto, reconciliar, origenDeVuelta, hash, escribirProyecto, pestanaActiva, vivasElegidas } from "./layout.js";
 
 const base = { id: "root", type: "row", background: "x", children: [
   { id: "sidebar", type: "column", children: [] },
@@ -84,4 +84,22 @@ test("el toast de propiedad dice cómo salir", async () => {
     guardarHash: () => {}, toast: (m) => { msg = m; } }, "{y}");
   assert.equal(ok, false);
   assert.match(msg, /borr/i);
+});
+
+test("pestanaActiva da space y tab activos, o null sin space activo", () => {
+  const sp = [
+    { id: "a", active: false, tabs: [{ id: "a1", active: true }] },
+    { id: "b", active: true, tabs: [{ id: "b1", active: false }, { id: "b2", active: true }] },
+  ];
+  assert.equal(pestanaActiva(sp), "b/b2");
+  assert.equal(pestanaActiva([{ id: "a", active: false, tabs: [] }]), null);
+  assert.equal(pestanaActiva([{ id: "a", active: true, tabs: [] }]), "a/");
+});
+
+test("vivasElegidas conserva el orden elegido y saca las sesiones cerradas, de cualquier proyecto", () => {
+  const proys = [
+    { activas: [{ address: "t1" }], pausadas: [{ address: "t2" }] },
+    { activas: [{ address: "t9" }], pausadas: [] },
+  ];
+  assert.deepEqual(vivasElegidas(["t9", "t1", "t5", "t2"], proys), ["t9", "t1", "t2"]);
 });

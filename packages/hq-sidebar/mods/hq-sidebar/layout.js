@@ -65,3 +65,15 @@ export async function escribirProyecto({ leer, escribir, hashGuardado, guardarHa
 export const columnasVivas = (p, modo) => (modo === "todas" ? [...p.activas, ...p.pausadas] : p.activas).map((s) => s.address);
 
 export const debeReintentar = (rechazado, columnas) => rechazado !== columnas.join(",");
+
+// "space/tab" activos, para salir de la vista de proyecto cuando se elige otra tab o space.
+export const pestanaActiva = (sp) => {
+  const s = sp.find((x) => x.active);
+  return s ? `${s.id}/${s.tabs?.find((t) => t.active)?.id ?? ""}` : null;
+};
+
+// Vista armada con cmd+click: quedan las elegidas que siguen vivas, en cualquier proyecto.
+export const vivasElegidas = (cols, proys) => {
+  const vivas = new Set(proys.flatMap((p) => [...p.activas, ...p.pausadas].map((s) => s.address)));
+  return cols.filter((a) => vivas.has(a));
+};
