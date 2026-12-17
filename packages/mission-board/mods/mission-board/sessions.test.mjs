@@ -23,9 +23,17 @@ test("tema archivado, desconocido o sin ficha cae en Sin tema", () => {
   deepEqual(cols[0].sesiones.map((s) => s.address), ["b"]);
   deepEqual(cols[1].sesiones.map((s) => s.address).sort(), ["a", "c"]);
 });
-test("en una columna la sesión que espera va antes que una working", () => {
-  const ss = montar([ag("a", "working"), ag("b", "idle")], [ficha({ terminal: "a", tema: "x" }), ficha({ terminal: "b", tema: "x", espera: { motivo: "m" } })]);
-  deepEqual(columnas(ss, temas)[0].sesiones.map((s) => s.address), ["b", "a"]);
+test("las sesiones bloqueadas o que esperan van primero a Te necesitan, fuera de su tema", () => {
+  const ss = montar([ag("a", "working"), ag("b"), ag("c"), ag("d", "blocked")], [
+    ficha({ terminal: "a", tema: "x" }),
+    ficha({ terminal: "b", tema: "x", espera: { motivo: "m", desde: "2026-12-16T10:00:00Z" } }),
+    ficha({ terminal: "c", espera: { motivo: "m", desde: "2026-12-16T09:00:00Z" } }),
+    ficha({ terminal: "d", tema: "x" }),
+  ]);
+  const cols = columnas(ss, temas);
+  deepEqual(cols.map((c) => c.nombre), ["Te necesitan", "Tema X"]);
+  deepEqual(cols[0].sesiones.map((s) => s.address), ["d", "c", "b"]);
+  deepEqual(cols[1].sesiones.map((s) => s.address), ["a"]);
 });
 test("vinculada recorre sesiones() con rama y repo, o con cwd", () => {
   const ss = montar([ag("a")], [ficha({ terminal: "a", rama: "feat/2026-12-16-a", repo: "o/r" })]);

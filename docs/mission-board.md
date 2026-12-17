@@ -16,7 +16,7 @@ Solo lee mientras se ve. Si el bloque está escondido o la ventana minimizada, d
 
 El selector de arriba a la derecha cambia de pestaña y la recuerda. Son Sesiones, Planes y PRs. Sesiones aparece solo si existe la carpeta de flota.
 
-**Sesiones.** Una columna por tema activo con los agentes vivos, descriptos por su ficha de flota, los bloqueados primero. Las sesiones cuyo tema no está activo o no tienen tema van a la columna "Sin tema". Al final, una columna de planes sin sesión: los que tienen marca y ningún agente vinculado. Si una lectura de fichas falla, se queda con las últimas buenas y avisa.
+**Sesiones.** Primero "Te necesitan", con los agentes bloqueados y los que esperan algo de vos, como en la barra lateral del HQ. Después una columna por tema activo con el resto de los agentes vivos, descriptos por su ficha de flota. Las sesiones cuyo tema no está activo o no tienen tema van a la columna "Sin tema". Al final, una columna de planes sin sesión: los que tienen marca y ningún agente vinculado. Si una lectura de fichas falla, se queda con las últimas buenas y avisa.
 
 **Planes.** Tablero o lista, como se describe abajo.
 
