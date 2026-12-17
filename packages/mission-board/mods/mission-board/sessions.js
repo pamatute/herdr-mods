@@ -68,12 +68,17 @@ export function parseTemas(text) {
 export function columnas(ss, temas) {
   const activos = (temas ?? []).filter((t) => t.estado === "activo");
   const conocido = new Set(activos.map((t) => t.slug));
-  const prioridad = (s) => (s.status === "blocked" || s.ficha?.espera ? 0 : 1);
-  const ordenar = (xs) => xs.map((s, i) => [s, i]).sort((a, b) => prioridad(a[0]) - prioridad(b[0]) || a[1] - b[1]).map(([s]) => s);
-  const cols = activos.map((t) => ({ slug: t.slug, nombre: t.nombre, sesiones: ordenar(ss.filter((s) => s.ficha?.tema === t.slug)) }))
-    .filter((c) => c.sesiones.length);
-  const resto = ss.filter((s) => !conocido.has(s.ficha?.tema));
-  if (resto.length) cols.push({ slug: null, nombre: "Sin tema", sesiones: ordenar(resto) });
+  const necesita = (s) => s.status === "blocked" || !!s.ficha?.espera;
+  const espera = (s) => (s.status === "blocked" ? -Infinity : isoMs(s.ficha.espera.desde) ?? 0);
+  const urgentes = ss.filter(necesita).sort((a, b) => espera(a) - espera(b));
+  const resto = ss.filter((s) => !necesita(s));
+  const cols = urgentes.length ? [{ slug: "necesitan", nombre: "Te necesitan", sesiones: urgentes }] : [];
+  for (const t of activos) {
+    const sesiones = resto.filter((s) => s.ficha?.tema === t.slug);
+    if (sesiones.length) cols.push({ slug: t.slug, nombre: t.nombre, sesiones });
+  }
+  const sinTema = resto.filter((s) => !conocido.has(s.ficha?.tema));
+  if (sinTema.length) cols.push({ slug: null, nombre: "Sin tema", sesiones: sinTema });
   return cols;
 }
 

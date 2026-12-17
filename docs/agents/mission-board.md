@@ -10,7 +10,7 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 | `plan.js` | La ventana del plan. La misma vista del mod la usa cuando recibe `props().plan`: titular, agentes, línea de tiempo, navegación y evolución por task |
 | `model.js` | Funciones puras: estado de cada tarjeta, título y fecha del plan, unión de planes con PRs, grupos de PRs y bloqueos |
 | `read.js` | Lecturas con un `run` inyectado: un `sh` por checkout que junta planes, ledgers y el lock, `git worktree list`, `gh pr list` y `linkedCwds`, que vincula agentes de otra carpeta con un plan. No importa `herdr`, así los tests le pasan un falso |
-| `sessions.js` | Funciones puras de Sesiones: fichas (`parseFicha`), sesiones vivas (`sesiones`), columnas por tema (`columnas`), vínculo sesión-plan (`vinculada`), planes sin sesión (`sinSesion`) y `keepGood`, que conserva las últimas fichas y temas buenos si una lectura falla. Cada mod lleva su copia de lo que comparte con `hq-sidebar` |
+| `sessions.js` | Funciones puras de Sesiones: fichas (`parseFicha`), sesiones vivas (`sesiones`), columnas "Te necesitan" y por tema (`columnas`), vínculo sesión-plan (`vinculada`), planes sin sesión (`sinSesion`) y `keepGood`, que conserva las últimas fichas y temas buenos si una lectura falla. Cada mod lleva su copia de lo que comparte con `hq-sidebar` |
 | `registry.js` | Registro de acciones con `read` y `write` inyectados: reservar, completar, borrar, vencer entradas (`reconcile`), escritura condicional con reintentos (`writeOp`), recuperación de JSON corrupto y el lanzamiento completo (`launchAction`) |
 | `model.test.mjs`, `read.test.mjs`, `registry.test.mjs`, `sessions.test.mjs` | Tests de los módulos puros |
 | `board.svg` | Ícono para un botón que abra el board |
@@ -54,6 +54,8 @@ Notas para agentes. Lo que ve la persona está en `docs/mission-board.md`.
 - **Los checkboxes viajan sin texto.** El `sh` imprime de cada step solo `- [x]` o `- [ ]`, para contar steps sin traer el plan completo. Con el texto, AI OS solo pesaba 1,2 MB.
 - **Controles que frenan el arrastre.** La ventana del plan se arrastra con cualquier click que el mod no frene, así que cada botón llama a `cx.stop_propagation()` en `on_mouse_down` (`PlanWindow.button`).
 - **Vínculo por sesión, no por carpeta.** El orquestador de superpowers suele correr en otra carpeta que el worktree del plan. `linkedCwds` busca el slug en las sesiones recientes de Claude Code de cada carpeta candidata. Codex y otros agentes solo se vinculan por carpeta.
+- **Te necesitan va primero.** Una sesión bloqueada o con `ficha.espera` va a la columna "Te necesitan" y no a la de su tema, igual que en `hq-sidebar`. Las bloqueadas van primero y después las que esperan, por `espera.desde`.
+- **El scroll del board y de Sesiones es un `h_flex().items_start()`.** Con un `div()` las columnas largas de Sesiones no escroleaban.
 - **Un PR ready gana sobre el status del plan.** El plan suele cerrarse en la rama antes del merge, así que un PR abierto y no draft pone la tarjeta en Para mergear.
 
 ## Cómo probar

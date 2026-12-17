@@ -567,8 +567,8 @@ export default class MissionBoard extends View {
     return v_flex().flex_1().min_h(0)
       .when(empty.length > 0, (e) => e.child(div().flex_none().px(14).pt(8).text_size(11).text_color(t.dim)
         .child(`Vacías: ${empty.join(", ")}`)))
-      .child(div().id("board-scroll").flex_1().min_h(0).overflow_scrollbar()
-        .child(h_flex().items_start().gap(14).p(12).children(full.map(column))));
+      .child(h_flex().items_start().id("board-scroll").flex_1().min_h(0).overflow_scrollbar()
+        .child(h_flex().flex_none().items_start().gap(14).p(12).children(full.map(column))));
   }
 
   listView(cards, t, now) {
@@ -676,14 +676,14 @@ export default class MissionBoard extends View {
     const column = (key, label, n, color, cards) => v_flex().flex_none().w(260).gap(8)
       .child(h_flex().pb(6).child(this.colHeader(key, label, n, t, color)))
       .children(cards);
-    const all = cols.map((c) => column(`tema-${c.slug ?? "sin"}`, c.nombre, c.sesiones.length, c.slug ? t.accent : t.dim,
+    const all = cols.map((c) => column(`tema-${c.slug ?? "sin"}`, c.nombre, c.sesiones.length, c.slug === "necesitan" ? t.blocked : c.slug ? t.accent : t.dim,
       c.sesiones.map((s) => this.sessionCard(s, t))));
     if (sin.length) all.push(column("sin-sesion", "Planes sin sesión", sin.length, t.ansi5, sin.map((c) => this.loosePlanCard(c, t))));
     return v_flex().flex_1().min_h(0)
       .when(!!aviso, (e) => e.child(div().flex_none().px(14).pt(8).text_size(11).text_color(t.ansi3)
         .child(aviso === "fichas" ? "No se pudieron leer las fichas" : "No se pudieron leer los temas")))
-      .child(div().id("sessions-scroll").flex_1().min_h(0).overflow_scrollbar()
-        .child(all.length ? h_flex().items_start().gap(14).p(12).children(all)
+      .child(h_flex().items_start().id("sessions-scroll").flex_1().min_h(0).overflow_scrollbar()
+        .child(all.length ? h_flex().flex_none().items_start().gap(14).p(12).children(all)
           : div().p(12).text_size(12).text_color(t.dim).child("No hay sesiones vivas")));
   }
 
