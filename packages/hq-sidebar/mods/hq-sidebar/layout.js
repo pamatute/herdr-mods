@@ -40,7 +40,16 @@ export function origenDeVuelta(guardado, disponibles) {
   return "main";
 }
 
-export function hash(text) {
+const canonico = (v) => {
+  if (Array.isArray(v)) return v.filter((x) => !x?.content?.terminal).map(canonico);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonico(v[k])]));
+};
+
+// Hash del layout sin sus bloques de terminal ni el formato: al cerrarse una terminal, Herdr saca
+// su bloque y reescribe el archivo, y eso no es una edición de la persona.
+export function huella(text) {
+  try { text = JSON.stringify(canonico(JSON.parse(text))); } catch { /* no es JSON: se compara crudo */ }
   let h = 5381;
   for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
   return h.toString(16);
@@ -48,7 +57,7 @@ export function hash(text) {
 
 export async function escribirProyecto({ leer, escribir, hashGuardado, guardarHash, toast }, json) {
   const actual = await leer();
-  if (actual !== null && hash(actual) !== hashGuardado()) {
+  if (actual !== null && huella(actual) !== hashGuardado()) {
     toast(`${NOMBRE}.json lo cambió otra cosa y no lo piso. Para destrabar la vista, borrá ~/.config/herdr-app/layouts/${NOMBRE}.json`);
     return false;
   }
@@ -58,7 +67,7 @@ export async function escribirProyecto({ leer, escribir, hashGuardado, guardarHa
     toast(`No pude escribir ${NOMBRE}.json: ${e?.message ?? e}`);
     return false;
   }
-  guardarHash(hash(json));
+  guardarHash(huella(json));
   return true;
 }
 
