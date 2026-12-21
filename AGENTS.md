@@ -22,7 +22,7 @@ El código de cada mod está en `packages/<paquete>/mods/<mod>/`. herdr-pkg encu
 
 ## Trabajar acá
 
-- `scripts/sync.sh` copia los mods al home. `scripts/sync.sh --check` solo compara y falla si difieren. Después de sincronizar, `herdr-app check <home>/mods/<mod>` y `herdr-app status`, y mirar con `herdr-app shot`.
+- `scripts/sync.sh` copia los mods al home. Desde un worktree copia solo los mods que la rama cambia respecto de `origin/main`, así una rama atrasada no pisa lo instalado. `scripts/sync.sh --check` solo compara y falla si difieren. Después de sincronizar, `herdr-app check <home>/mods/<mod>` y `herdr-app status`, y mirar con `herdr-app shot`.
 - Las copias son archivos reales, nunca symlinks. Herdr recarga un mod cuando cambia un archivo de `mods/<mod>/` en el home, y un cambio detrás de un link no lo ve.
 - Los tests son `*.test.mjs` al lado del código, sin imports de `herdr`: la lógica que se prueba vive en módulos puros (`model.js`, `read.js`, `prs.js`) y `main.js` solo dibuja y llama. Se corren con `node --test packages/*/mods/*/*.test.mjs`, igual que en la CI.
 - Hooks en `.githooks/`, activados por clon con `git config core.hooksPath .githooks`. `post-merge` sincroniza. `pre-push` corre los tests y `sync.sh --check`. En un worktree no tocan el home.
