@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { armarProyecto, reconciliar, origenDeVuelta, hash, escribirProyecto, pestanaActiva, vivasElegidas } from "./layout.js";
+import { armarProyecto, reconciliar, origenDeVuelta, huella, escribirProyecto, pestanaActiva, vivasElegidas } from "./layout.js";
 
 const base = { id: "root", type: "row", background: "x", children: [
   { id: "sidebar", type: "column", children: [] },
@@ -36,8 +36,8 @@ test("origenDeVuelta", () => {
 });
 
 test("hash es estable", () => {
-  assert.equal(hash("abc"), hash("abc"));
-  assert.notEqual(hash("abc"), hash("abd"));
+  assert.equal(huella("abc"), huella("abc"));
+  assert.notEqual(huella("abc"), huella("abd"));
 });
 
 test("escribirProyecto respeta la propiedad del archivo", async () => {
@@ -53,14 +53,14 @@ test("escribirProyecto respeta la propiedad del archivo", async () => {
   };
   let [e, f] = io(null, null);
   assert.equal(await escribirProyecto(f, "{1}"), true);
-  assert.equal(e.hash, hash("{1}"));
-  [e, f] = io("{ajeno}", hash("{mio}"));
+  assert.equal(e.hash, huella("{1}"));
+  [e, f] = io("{ajeno}", huella("{mio}"));
   assert.equal(await escribirProyecto(f, "{2}"), false);
   assert.equal(e.escrito, null);
   assert.ok(e.toast);
-  [e, f] = io("{mio}", hash("{mio}"), true);
+  [e, f] = io("{mio}", huella("{mio}"), true);
   assert.equal(await escribirProyecto(f, "{3}"), false);
-  assert.equal(e.hash, hash("{mio}"));
+  assert.equal(e.hash, huella("{mio}"));
 });
 
 test("columnasVivas según cómo se abrió la vista", async () => {
@@ -102,4 +102,23 @@ test("vivasElegidas conserva el orden elegido y saca las sesiones cerradas, de c
     { activas: [{ address: "t9" }], pausadas: [] },
   ];
   assert.deepEqual(vivasElegidas(["t9", "t1", "t5", "t2"], proys), ["t9", "t1", "t2"]);
+});
+
+test("una terminal cerrada que Herdr sacó del layout no bloquea la vista, una edición a mano sí", async () => {
+  const mio = JSON.stringify(armarProyecto(base, ["t1", "t2"], { flota: "~/f" }), null, 2);
+  // Herdr reescribe el archivo sin el bloque de la terminal, con otro orden de claves y un salto final.
+  const deHerdr = (n) => {
+    const { size, children, ...r } = n;
+    return { ...r, ...(children && { children: children.filter((c) => c.content?.terminal !== "t2").map(deHerdr) }), ...(size && { size }) };
+  };
+  const reescrito = `${JSON.stringify(deHerdr(JSON.parse(mio)), null, 2)}\n`;
+  assert.ok(!reescrito.includes("hq-term-t2"));
+  const probar = async (contenido) => {
+    let escrito = null;
+    const ok = await escribirProyecto({ leer: async () => contenido, escribir: async (j) => { escrito = j; },
+      hashGuardado: () => huella(mio), guardarHash: () => {}, toast: () => {} }, "{}");
+    return [ok, escrito];
+  };
+  assert.deepEqual(await probar(reescrito), [true, "{}"]);
+  assert.deepEqual(await probar(reescrito.replace('"px": 74', '"px": 90')), [false, null]);
 });
