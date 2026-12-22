@@ -8,7 +8,7 @@ Cada mod tiene su página con todo lo que hace.
 
 | Mod | En corto | ID |
 |---|---|---|
-| [Mission Board](docs/mission-board.md) | Los planes y PRs de todos los repos abiertos, en tablero, lista o PRs, con una ventana aparte para otro monitor | `mission-board` |
+| [Mission Board](docs/mission-board.md) | Los planes y PRs de todos los repos abiertos, en sesiones, planes o PRs, con marcas de planes hechos u obsoletos, con una ventana aparte para otro monitor | `mission-board` |
 | [HQ Sidebar](docs/hq-sidebar.md) | Una barra lateral con quién te necesita, tus proyectos con sus sesiones y el historial de lo que terminó | `hq-sidebar` |
 | [PR Alert](docs/pr-alert.md) | Una línea en la barra de estado con tus PRs abiertos y un aviso cuando uno se abre o queda listo para mergear | `pr-alert` |
 
