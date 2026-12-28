@@ -154,6 +154,113 @@ export function orden(necesitan, proys) {
   return out;
 }
 
+export const leerFijados = (v) => [0, 1, 2].map((i) =>
+  (Array.isArray(v) && typeof v[i] === "string" && v.indexOf(v[i]) === i ? v[i] : null));
+
+export const soltarPin = (lugares, id) => lugares.map((x) => (x === id ? null : x));
+
+export function limpiarFijados(lugares, idsSpaces, listas) {
+  const sobra = (id) => id !== null && borrado(id, idsSpaces, listas);
+  return lugares.some(sobra) ? lugares.map((id) => (sobra(id) ? null : id)) : lugares;
+}
+
+// Los fijados se corren hacia el hueco más cercano. Sin hueco, se suelta el de la fila 3.
+export function fijar(lugares, id, fila, presentes) {
+  const out = soltarPin(lugares, id);
+  const k = fila - 1;
+  const hueco = (i) => !presentes.has(out[i]);
+  if (!hueco(k)) {
+    const [h = 2] = [0, 1, 2].filter(hueco).sort((a, b) => Math.abs(a - k) - Math.abs(b - k) || b - a);
+    const paso = h >= k ? -1 : 1;
+    for (let i = h; i !== k; i += paso) out[i] = out[i + paso];
+  }
+  out[k] = id;
+  return out;
+}
+
+export function destinoArrastre({ visibles, proys, lugares, actividad, drag, over }) {
+  const i = visibles.indexOf(over);
+  const presentes = new Set(proys.map((p) => p.id));
+  if (i < 0 || !presentes.has(drag)) return null;
+  if (i > 2) return lugares.includes(drag) ? { tipo: "soltar" } : null;
+  if (lugares[i] === drag) return null;
+  const despues = ordenar(proys, fijar(lugares, drag, i + 1, presentes), actividad).map((p) => p.id);
+  const sube = presentes.has(over) && despues.indexOf(over) < despues.indexOf(drag);
+  return { tipo: "fijar", fila: i + 1, linea: sube ? "despues" : "antes" };
+}
+
+const NECESITAN_VISIBLES = 3;
+const CONGELADO_MAX = 30_000;
+
+export function filasDe({ necesitan, proyectos, servidores, avisos, verMas, desplegados, pausasAbiertas, buscando }) {
+  const deProyecto = (p) => ({ k: `p-${p.id}`, tipo: "proyecto", id: p.id, proyecto: p.id });
+  if (buscando) return proyectos.length ? proyectos.map(deProyecto) : [{ k: "vacio", tipo: "vacio" }];
+  const filas = avisos.map((id, i) => ({ k: `a-${i}`, tipo: "aviso", id }));
+  filas.push({ k: "t-necesitan", tipo: "titulo" });
+  for (const s of verMas ? necesitan : necesitan.slice(0, NECESITAN_VISIBLES)) {
+    filas.push({ k: `n-${s.address}`, tipo: "sesion", id: s.address, extra: s.status === "blocked" || Boolean(s.ficha?.espera?.motivo) });
+  }
+  if (necesitan.length > NECESITAN_VISIBLES) filas.push({ k: "vermas", tipo: "vermas" });
+  filas.push({ k: "t-proyectos", tipo: "titulo" });
+  for (const p of proyectos) {
+    filas.push(deProyecto(p));
+    if (!desplegados.has(p.id)) continue;
+    const sesion = (s) => ({ k: `s-${s.address}`, tipo: "sesion", id: s.address, proyecto: p.id });
+    filas.push(...p.activas.map(sesion));
+    if (!p.pausadas.length) continue;
+    filas.push({ k: `pz-${p.id}`, tipo: "pausa", id: p.id, proyecto: p.id });
+    if (pausasAbiertas.has(p.id)) filas.push(...p.pausadas.map(sesion));
+  }
+  if (servidores.length) filas.push({ k: "t-servidores", tipo: "titulo" });
+  return filas.concat(servidores.map((m) => ({ k: `srv-${m.nombre}`, tipo: "servidor", id: m.nombre })));
+}
+
+export const congelado = ({ encima, ultimoMov, now }) => encima && now - ultimoMov < CONGELADO_MAX;
+
+const normal = (s) => String(s ?? "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+export const filtrar = (proys, texto) =>
+  proys.filter((p) => [p.nombre, p.carpeta, p.maquina].some((x) => normal(x).includes(normal(texto))));
+
+export function elegir(ids, actual, paso) {
+  if (!ids.length) return null;
+  const i = ids.indexOf(actual);
+  return i < 0 ? ids[0] : ids[Math.min(ids.length - 1, Math.max(0, i + paso))];
+}
+
+export function armarLista({ texto, ordenBusqueda, elegido, ...o }) {
+  const navegacion = orden(o.necesitan, o.proyectos);
+  if (!texto) return { filas: filasDe({ ...o, buscando: false }), navegacion, elegido: null };
+  const porId = new Map(o.proyectos.map((p) => [p.id, p]));
+  const hallados = filtrar(ordenBusqueda.flatMap((id) => porId.get(id) ?? []), texto);
+  return {
+    filas: filasDe({ ...o, proyectos: hallados, buscando: true }),
+    navegacion,
+    elegido: elegir(hallados.map((p) => p.id), elegido, 0),
+  };
+}
+
+export function aplicarLista({ antes, nuevas, congelada }) {
+  const { filas, navegacion } = congelada ? antes : nuevas;
+  const pendiente = congelada &&
+    JSON.stringify([filas, navegacion]) !== JSON.stringify([nuevas.filas, nuevas.navegacion]);
+  return { filas, navegacion, pendiente };
+}
+
+export function refrescarDatos({ antes, filas, sesiones, proyectos, servidores }) {
+  const porProyecto = new Map(proyectos.map((p) => [p.id, p]));
+  const fuentes = {
+    sesion: new Map(sesiones.map((s) => [s.address, s])),
+    proyecto: porProyecto,
+    pausa: porProyecto,
+    servidor: new Map(servidores.map((m) => [m.nombre, m])),
+  };
+  return new Map(filas.filter((f) => fuentes[f.tipo]).map((f) => {
+    const dato = fuentes[f.tipo].get(f.id);
+    return [f.k, { dato: dato ?? antes.get(f.k)?.dato ?? null, cerrada: !dato }];
+  }));
+}
+
 // ponytail: copia de la regla de spaces-sidebar (assignColors), sin el borrado de ausentes.
 export function coloresFaltantes(spaces, actuales) {
   const counts = new Map(PALETTE.map((c) => [c, 0]));
