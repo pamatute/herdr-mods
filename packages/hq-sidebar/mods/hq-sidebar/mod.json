@@ -1,1 +1,1 @@
-{ "place": "none", "palette": [{ "title": "HQ: volver al layout anterior", "command": "hq-sidebar.volver", "words": "hq proyecto volver" }] }
+{ "place": "none", "palette": [{ "title": "HQ: volver al layout anterior", "command": "hq-sidebar.volver", "words": "hq proyecto volver" }, { "title": "HQ: buscar proyecto", "command": "hq-sidebar.buscar", "words": "hq proyecto buscar filtrar" }] }
