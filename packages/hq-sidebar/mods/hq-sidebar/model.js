@@ -232,7 +232,8 @@ export function armarLista({ texto, ordenBusqueda, elegido, ...o }) {
   const navegacion = orden(o.necesitan, o.proyectos);
   if (!texto) return { filas: filasDe({ ...o, buscando: false }), navegacion, elegido: null };
   const porId = new Map(o.proyectos.map((p) => [p.id, p]));
-  const hallados = filtrar(ordenBusqueda.flatMap((id) => porId.get(id) ?? []), texto);
+  const ids = [...new Set([...ordenBusqueda, ...porId.keys()])];
+  const hallados = filtrar(ids.flatMap((id) => porId.get(id) ?? []), texto);
   return {
     filas: filasDe({ ...o, proyectos: hallados, buscando: true }),
     navegacion,

@@ -173,7 +173,7 @@ export default class HqSidebar extends View {
     const nuevas = armarLista({ ...this.vista, servidores: srv, avisos: this.avisos(), verMas: this.verMas,
       desplegados: this.desplegados, pausasAbiertas: this.abiertos,
       texto: this.texto, ordenBusqueda: this.ordenBusqueda, elegido: this.elegido });
-    const congelada = !forzar && !this.texto && this.quieta();
+    const congelada = !forzar && !this.texto && this.leido && this.quieta();
     Object.assign(this, aplicarLista({ antes: this, nuevas, congelada }));
     this.elegido = nuevas.elegido;
     this.datos = refrescarDatos({ antes: this.datos, filas: this.filas, ...this.vista, servidores: srv });
@@ -199,7 +199,7 @@ export default class HqSidebar extends View {
     return v_flex().id(f.k).mx(6).px(8).py(4).rounded(6)
       .when(cerrada, (x) => x.opacity(0.45))
       .when(this.elegidas().includes(s.address), (x) => x.bg(t.selected))
-      .when(!cerrada, (x) => x.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((e, cx) => {
+      .when(!cerrada, (x) => x.cursor_pointer().hover((h) => h.bg(t.hover)).on_mouse_down("left", () => { this.arrastro = false; }).on_click((e, cx) => {
         if (this.arrastro || this.drag?.activo) return;
         if (e.modifiers?.platform) this.elegir(s.address, cx);
         else cx.spawn(async () => this.irA(s.address));
@@ -271,16 +271,17 @@ export default class HqSidebar extends View {
   dibujarFila(f, i, destino, t) {
     const { dato, cerrada } = this.datos.get(f.k) ?? {};
     const el = this.contenido(f, dato, cerrada, destino, t);
-    if (!f.proyecto) return el;
+    const encima = f.proyecto ?? null;
+    const seguir = (x) => x.on_mouse_move((_e, cx) => {
+      if (!this.drag || this.drag.over === encima) return;
+      this.drag.over = encima;
+      if (this.drag.activo) cx.notify();
+    });
+    if (!f.proyecto) return seguir(div()).child(el);
     const borde = destino?.tipo === "fijar" && this.drag.over === f.proyecto && (destino.linea === "antes"
       ? f.tipo === "proyecto" && "top" : this.filas[i + 1]?.proyecto !== f.proyecto && "bottom");
     const linea = () => div().absolute().left(8).right(8).h(2).rounded(1).bg(t.accent);
-    return div().relative()
-      .on_mouse_move((_e, cx) => {
-        if (!this.drag || this.drag.over === f.proyecto) return;
-        this.drag.over = f.proyecto;
-        if (this.drag.activo) cx.notify();
-      })
+    return seguir(div()).relative()
       .when(f.tipo === "sesion", (x) => x.pl(12))
       .child(el)
       .when(borde === "top", (x) => x.child(linea().top(0)))
@@ -390,6 +391,7 @@ export default class HqSidebar extends View {
     this.ordenBusqueda = texto ? this.ordenBusqueda ?? this.visibles() : null;
     this.texto = texto;
     this.rearmar({ forzar: true });
+    if (texto) this.scroll.scroll_to_item(0);
     cx.notify();
   }
 
@@ -550,13 +552,13 @@ export default class HqSidebar extends View {
             .child(f.resumen_final || `${f.que_hace || ""} · sin resumen`)))));
   }
 
-  datos(addr) {
+  sesionDe(addr) {
     const snap = shared("hq.snapshot") ?? {};
     return { snap, s: (snap.sesiones ?? []).find((x) => x.address === addr) };
   }
 
   renderCabecera(addr, t) {
-    const { snap, s } = this.datos(addr);
+    const { snap, s } = this.sesionDe(addr);
     if (!s) return div().size_full().p(8).text_size(11).text_color(t.dim).child("Sesión cerrada");
     const pr = snap.prs?.[addr], plan = snap.planes?.[addr], ctx = snap.contexto?.[addr], ped = snap.pedidos?.[addr];
     const etiquetas = [];
@@ -578,7 +580,7 @@ export default class HqSidebar extends View {
   }
 
   renderMini(addr, t) {
-    const { s } = this.datos(addr);
+    const { s } = this.sesionDe(addr);
     return h_flex().id(`mini-${addr}`).size_full().px(8).gap(6).items_center().cursor_pointer().hover((x) => x.bg(t.hover))
       .on_click(() => setShared("hq.swap", addr))
       .child(div().size(7).rounded(4).bg(s ? this.colorEstado(s, t) : t.dim))

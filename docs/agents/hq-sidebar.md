@@ -10,7 +10,7 @@ Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec 
 | `model.js` | Funciones puras: validar fichas, unir fichas con agentes, te necesitan, pausa, proyectos, actividad, fijados, destino del arrastre, filas de la lista, filtro, colores faltantes y snapshot |
 | `read.js` | Lecturas con un `run(command, args, opts)` inyectado, la firma de `exec`. Fichas e historial por un `python3` fijo que devuelve una sola línea JSON, PR por rama, avance del plan y contexto |
 | `layout.js` | Armado y reconciliación del layout `hq-proyecto`, y `escribirProyecto`, la única escritura de ese archivo, con hash guardado y `writeTextFile` condicional |
-| `model.test.mjs`, `read.test.mjs`, `layout.test.mjs` | Tests. `read.test.mjs` corre también contra `execFile` real |
+| `model.test.mjs`, `read.test.mjs`, `layout.test.mjs`, `main.test.mjs` | Tests. `read.test.mjs` corre también contra `execFile` real. `main.test.mjs` dibuja la vista con dobles de `herdr`, `gpui-kit` y `gpui-base`, también las copias `header`, `mini` e `historial`, que `herdr-app check` no cubre porque corre sin props |
 
 ## Estado
 
