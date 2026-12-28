@@ -62,6 +62,14 @@ export function actividadMs(s) {
   return xs.length ? Math.max(...xs) : null;
 }
 
+// Una fecha futura no vale: con el reloj de otra máquina adelantado, su proyecto quedaría siempre primero.
+const fechaValida = (ms, now) => Number.isFinite(ms) && ms <= now;
+
+const masNueva = (fechas, now) => {
+  const xs = fechas.filter((x) => fechaValida(x, now));
+  return xs.length ? Math.max(...xs) : null;
+};
+
 export function teNecesitan(ss) {
   const bloq = ss.filter((s) => s.status === "blocked");
   const esperan = ss.filter((s) => s.status !== "blocked" && s.ficha?.espera)
@@ -80,10 +88,60 @@ export function proyectos(ss, spaces, now, horas, maquinas = []) {
     const mias = ss.filter((s) => s.space === sp.id);
     return {
       id: sp.id, nombre: sp.name, color: sp.color ?? null, maquina: sp.machine ?? null,
+      carpeta: sp.folder ?? "",
+      actividad: masNueva(mias.flatMap((s) => [isoMs(s.ficha?.actualizada), s.since]), now),
       activas: mias.filter((s) => !enPausa(s, now, horas)),
       pausadas: mias.filter((s) => enPausa(s, now, horas)),
     };
   });
+}
+
+export const maquinasListas = (ms) => new Set(ms.filter((m) => m.layout === "ready").map((m) => m.name));
+
+// Los ids de otra máquina llevan "<máquina>/" adelante.
+const maquinaDe = (id) => (id.includes("/") ? id.slice(0, id.indexOf("/")) : null);
+const borrado = (id, idsSpaces, listas) => !idsSpaces.has(id) && listas.has(maquinaDe(id));
+
+export function actualizarActividad(guardada, proys, now, idsSpaces, listas) {
+  const previa = guardada && typeof guardada === "object" && !Array.isArray(guardada) ? guardada : null;
+  const out = Object.fromEntries(Object.entries(previa ?? {})
+    .filter(([id, ms]) => fechaValida(ms, now) && !borrado(id, idsSpaces, listas)));
+  let cambio = !previa || Object.keys(out).length !== Object.keys(previa).length;
+  for (const p of proys) {
+    if (p.actividad === null || p.actividad <= (out[p.id] ?? -Infinity)) continue;
+    out[p.id] = p.actividad;
+    cambio = true;
+  }
+  return cambio ? out : previa;
+}
+
+export function ordenar(proys, lugares, actividad) {
+  const porId = new Map(proys.map((p) => [p.id, p]));
+  const resto = proys.filter((p) => !lugares.includes(p.id))
+    .sort((a, b) => (actividad[b.id] ?? 0) - (actividad[a.id] ?? 0))
+    .map((p) => ({ ...p, fijado: false }));
+  const arriba = lugares.flatMap((id) => (porId.has(id) ? [{ ...porId.get(id), fijado: true }] : resto.splice(0, 1)));
+  return [...arriba, ...resto];
+}
+
+export function grupo(s) {
+  if (s.status === "blocked") return "bloqueada";
+  if (s.status === "working") return "trabajando";
+  return s.status === "done" || s.ficha?.espera ? "espera" : "quieta";
+}
+
+export function conteos(p) {
+  const n = { bloqueada: 0, espera: 0, trabajando: 0, quieta: 0, pausa: p.pausadas.length };
+  for (const s of p.activas) n[grupo(s)]++;
+  return n;
+}
+
+export function haceCuanto(ms, now) {
+  if (ms == null) return "";
+  const min = Math.floor((now - ms) / 60_000);
+  if (min < 1) return "ahora";
+  if (min < 60) return `${min} min`;
+  return min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`;
 }
 
 export function orden(necesitan, proys) {

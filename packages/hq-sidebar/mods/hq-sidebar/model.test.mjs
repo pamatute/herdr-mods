@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseFicha, normHost, isoMs, sesiones, actividadMs, teNecesitan, enPausa, proyectos, orden, coloresFaltantes, snapshot, servidores, resumenPlegado, destinoMover } from "./model.js";
+import { parseFicha, normHost, isoMs, sesiones, actividadMs, teNecesitan, enPausa, proyectos, orden, coloresFaltantes, snapshot, servidores, resumenPlegado, destinoMover,
+  maquinasListas, actualizarActividad, ordenar, grupo, conteos, haceCuanto } from "./model.js";
 
 const H = 3600_000;
 const NOW = Date.parse("2026-12-16T18:00:00-03:00");
@@ -133,4 +134,84 @@ test("destinoMover da la posición 1-based del space sobre el que se suelta, o n
   assert.equal(destinoMover(sps, "a", "c"), 3);
   assert.equal(destinoMover(sps, "a", "a"), null);
   assert.equal(destinoMover(sps, "a", "x"), null);
+});
+
+const P = (id, extra = {}) => ({ id, nombre: id, carpeta: "", maquina: null, actividad: null, activas: [], pausadas: [], ...extra });
+const VACIO = [null, null, null];
+const ids = (ps) => ps.map((p) => p.id);
+
+test("proyectos suma carpeta y actividad", () => {
+  const ss = [{ address: "t1", space: "s1", status: "idle", since: NOW - H, ficha: null }, { address: "t2", space: "s1", status: "idle", since: NOW, ficha: null }];
+  const [a, b] = proyectos(ss, [{ ...sp("s1", "A"), folder: "/x/a" }, sp("s2", "B")], NOW, 2);
+  assert.deepEqual([a.carpeta, a.actividad], ["/x/a", NOW]);
+  assert.deepEqual([b.carpeta, b.actividad], ["", null]);
+});
+
+test("una fecha futura o inválida no cuenta y no tapa a una válida", () => {
+  const act = (...sinces) => proyectos(sinces.map((since, i) => ({ address: `t${i}`, space: "s1", status: "idle", since, ficha: null })), [sp("s1", "A")], NOW, 2)[0].actividad;
+  assert.equal(act(NOW + H, NOW - H), NOW - H);
+  assert.equal(act(NaN, Infinity, NOW - H), NOW - H);
+  assert.equal(act(NOW + H), null);
+});
+
+test("una fecha futura constante no renueva la actividad", () => {
+  const futura = NOW + 5 * H, todos = new Set(["a"]), listas = new Set([null]);
+  let g = { a: NOW - H };
+  for (const now of [NOW, NOW + H, NOW + 4 * H]) {
+    const ps = proyectos([{ address: "t", space: "a", status: "idle", since: futura, ficha: null }], [sp("a", "A")], now, 2);
+    g = actualizarActividad(g, ps, now, todos, listas);
+    assert.deepEqual(g, { a: NOW - H });
+  }
+});
+
+test("la actividad guardada con forma inválida se descarta sin perder lo válido", () => {
+  const con = (g) => actualizarActividad(g, [], NOW, new Set(["a", "b"]), new Set([null]));
+  for (const g of [null, undefined, "x", 3, [NOW]]) assert.deepEqual(con(g), {});
+  for (const malo of ["x", NaN, Infinity, null, NOW + H]) assert.deepEqual(con({ a: NOW - H, b: malo }), { a: NOW - H });
+});
+
+test("la actividad guardada nunca retrocede", () => {
+  const todos = new Set(["a"]), listas = new Set([null]);
+  const g = { a: NOW - H };
+  assert.equal(actualizarActividad(g, [P("a", { actividad: NOW - 2 * H })], NOW, todos, listas), g);
+  assert.equal(actualizarActividad(g, [P("a")], NOW, todos, listas), g);
+  assert.deepEqual(actualizarActividad(g, [P("a", { actividad: NOW })], NOW, todos, listas), { a: NOW });
+});
+
+test("la actividad de un space cerrado se borra solo con su máquina en ready", () => {
+  const g = { a: 1, "omarchy/b": 2 };
+  assert.deepEqual(actualizarActividad(g, [], NOW, new Set(), new Set([null])), { "omarchy/b": 2 });
+  assert.equal(actualizarActividad(g, [], NOW, new Set(), new Set()), g);
+  assert.deepEqual([...maquinasListas([{ name: null, layout: "ready" }, { name: "omarchy", layout: "loading" }])], [null]);
+});
+
+test("ordenar va por actividad, con empates en el orden de Herdr y sin fecha al final", () => {
+  const ps = [P("sin1"), P("vieja"), P("e1"), P("e2"), P("sin2"), P("nueva")];
+  assert.deepEqual(ids(ordenar(ps, VACIO, { vieja: 1, e1: 5, e2: 5, nueva: 9 })), ["nueva", "e1", "e2", "vieja", "sin1", "sin2"]);
+});
+
+test("ordenar respeta los lugares, los ausentes y menos de tres proyectos", () => {
+  const act = { a: 9, b: 8, c: 7, d: 6 };
+  const ps = ["a", "b", "c", "d"].map((x) => P(x));
+  assert.deepEqual(ids(ordenar(ps, [null, null, "d"], act)), ["a", "b", "d", "c"]);
+  assert.deepEqual(ids(ordenar(ps, ["d", "omarchy/x", "c"], act)), ["d", "a", "c", "b"]);
+  assert.deepEqual(ids(ordenar([P("a"), P("d")], [null, null, "d"], act)), ["a", "d"]);
+  assert.deepEqual(ordenar(ps, ["d", null, null], act).map((p) => p.fijado), [true, false, false, false]);
+});
+
+test("grupo y conteos", () => {
+  const s = (status, espera = null) => ({ status, ficha: { espera } });
+  assert.equal(grupo(s("blocked", {})), "bloqueada");
+  assert.equal(grupo(s("working", {})), "trabajando");
+  assert.equal(grupo(s("idle", {})), "espera");
+  assert.equal(grupo(s("done")), "espera");
+  assert.equal(grupo({ status: "idle", ficha: null }), "quieta");
+  assert.deepEqual(conteos(P("a", { activas: [s("working"), s("done"), s("idle")], pausadas: [s("idle")] })),
+    { bloqueada: 0, espera: 1, trabajando: 1, quieta: 1, pausa: 1 });
+});
+
+test("haceCuanto", () => {
+  const casos = [[0, "ahora"], [59_000, "ahora"], [60_000, "1 min"], [59 * 60_000, "59 min"], [H, "1 h"], [23 * H, "23 h"], [24 * H, "1 d"], [-H, "ahora"]];
+  for (const [d, r] of casos) assert.equal(haceCuanto(NOW - d, NOW), r);
+  assert.equal(haceCuanto(undefined, NOW), "");
 });
