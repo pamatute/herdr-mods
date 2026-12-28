@@ -286,15 +286,3 @@ export function snapshot(o) {
 // Máquinas remotas que no van como proyectos: se muestran como servidores, con su estado.
 export const servidores = (ms, maquinas) => ms.filter((m) => m.name != null && !maquinas.includes(m.name))
   .map((m) => ({ nombre: m.name, conectada: m.layout === "ready" }));
-
-export function resumenPlegado(p) {
-  const a = p.activas.length, z = p.pausadas.length;
-  return [a ? String(a) : "", z ? `${z} en pausa` : ""].filter(Boolean).join(" · ");
-}
-
-// Posición (1 = primera) para space.move al soltar `drag` sobre `over`.
-export function destinoMover(sps, drag, over) {
-  if (drag === over) return null;
-  const i = sps.findIndex((s) => s.id === over);
-  return i < 0 ? null : i + 1;
-}

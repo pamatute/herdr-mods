@@ -1,17 +1,21 @@
 // HQ sidebar: te necesitan, proyectos con sus sesiones descriptas por las fichas, e historial.
 // La copia sin props `header`, `mini` ni `historial` es la coordinadora: lee, publica y dibuja.
-import { View, div } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { exec, run, theme, watchFolder, checking, props, home, agents, terminals, spaces,
   shared, setShared, setAgentOrder, openOverlay, readTextFile, writeTextFile, appHome, layouts,
-  nextCommand, notify, machines } from "herdr";
+  nextCommand, notify, machines, settings } from "herdr";
 import { NOMBRE, armarProyecto, reconciliar, origenDeVuelta, escribirProyecto, columnasVivas, debeReintentar, pestanaActiva, vivasElegidas } from "./layout.js";
-import { sesiones, teNecesitan, proyectos, orden, coloresFaltantes, snapshot, columnasDe, servidores, resumenPlegado, destinoMover } from "./model.js";
+import { sesiones, teNecesitan, proyectos, coloresFaltantes, snapshot, columnasDe, servidores, grupo, conteos, haceCuanto,
+  maquinasListas, actualizarActividad, ordenar, leerFijados, fijar, soltarPin, limpiarFijados, destinoArrastre,
+  congelado, aplicarLista, elegir, armarLista, refrescarDatos } from "./model.js";
 import { leerFichas, historial, listarHistorial, prDeRama, pedido, avancePlan, expandir, contexto } from "./read.js";
 
 const MOD = "hq-sidebar";
 const FICHAS_CADA = 15_000;
 const LENTO_CADA = 60_000;
+const ARRASTRE_MIN = 5;
+const BORDE_SCROLL = 24;
 const runner = (command, args, opts) => exec(command, args, opts);
 
 const conf = () => {
@@ -37,12 +41,28 @@ export default class HqSidebar extends View {
     this.host = ""; this.firma = ""; this.abiertos = new Set(); this.vistos = new Set();
     this.vista = { sesiones: [], necesitan: [], proyectos: [] };
     this.leido = false;
-    this.drag = null; this.over = null;
-    try { this.plegados = new Set(JSON.parse(localStorage.getItem("plegados") ?? "[]")); } catch { this.plegados = new Set(); }
+    this.filas = []; this.navegacion = []; this.datos = new Map(); this.pendiente = false;
+    this.encima = false; this.ultimoMov = 0; this.verMas = false; this.ancho = Infinity;
+    this.lugares = leerFijados(null); this.actividad = {};
+    this.texto = ""; this.elegido = null; this.ordenBusqueda = null;
+    this.drag = null; this.arrastro = false;
+    try { this.desplegados = new Set(JSON.parse(localStorage.getItem("desplegados") ?? "[]")); } catch { this.desplegados = new Set(); }
     if (props()?.historial) { this.initHistorial(cx); return; }
     if (props()?.header || props()?.mini) return;
+    this.scroll = ScrollHandle.new();
+    this.input = InputState.new({ placeholder: "Buscar proyecto…" });
+    this.input.on("change", (_e, cx) => this.buscar(cx));
+    this.input.on("submit", (_e, cx) => { this.collect(cx); if (this.elegido) this.abrir(this.elegido, cx); });
     if (checking()) return;
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (c === "volver") await this.volver(); cx.notify(); } });
+    localStorage.removeItem("plegados");
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "volver") await this.volver();
+        if (c === "buscar") this.input.focus();
+        cx.notify();
+      }
+    });
     cx.spawn(async (cx) => {
       const r = await exec("hostname", [], { timeout: 5_000 }).catch(() => null);
       this.host = r?.code === 0 ? r.stdout.trim() : "";
@@ -51,13 +71,18 @@ export default class HqSidebar extends View {
       this.vigilar(`${flota}/fichas`, cx); this.vigilar(`${flota}/cerradas`, cx);
     });
     cx.timer.every(FICHAS_CADA, (cx) => { const { flota } = conf(); this.vigilar(`${flota}/fichas`, cx); this.vigilar(`${flota}/cerradas`, cx); });
-    cx.timer.every(1_000, (cx) => { if (this.firmaCambio()) { this.collect(cx); cx.notify(); } });
+    cx.timer.every(1_000, (cx) => { if (this.firmaCambio() || (this.pendiente && !this.quieta())) { this.collect(cx); cx.notify(); } });
     cx.timer.every(FICHAS_CADA, (cx) => cx.spawn(async (cx) => { await this.leerFichas(); this.collect(cx); cx.notify(); }));
     cx.timer.every(LENTO_CADA, (cx) => cx.spawn(async (cx) => { await this.lento(); this.collect(cx); cx.notify(); }));
   }
 
+  async close() {
+    this.scroll?.release();
+    this.input?.release();
+  }
+
   firmaCambio() {
-    const f = JSON.stringify([agents().map((a) => [a.address, a.status, a.since]), spaces().map((s) => s.id), pestanaActiva(spaces()), shared("hq.swap") ?? null]);
+    const f = JSON.stringify([agents().map((a) => [a.address, a.status, a.since]), spaces().map((s) => [s.id, s.name, s.folder, s.machine]), machines(), pestanaActiva(spaces()), shared("hq.swap") ?? null]);
     if (f === this.firma) return false;
     this.firma = f;
     return true;
@@ -103,18 +128,25 @@ export default class HqSidebar extends View {
     } finally { this.lentoCorriendo = false; }
   }
 
-  collect(cx) {
+  collect(cx, { forzar = false } = {}) {
     const { horasPausa, maquinas } = conf();
     const sps = spaces();
     const colores = shared("space.colors") ?? {};
     const ss = sesiones({ agents: agents(), terminals: terminals(), spaces: sps, fichas: this.fichas, host: this.host, maquinas });
     const necesitan = teNecesitan(ss);
-    const proys = proyectos(ss, sps.map((s) => ({ ...s, color: colores[s.id] ?? null })), Date.now(), horasPausa, maquinas);
+    const now = Date.now(), ids = new Set(sps.map((s) => s.id)), listas = maquinasListas(machines());
+    const sueltos = proyectos(ss, sps.map((s) => ({ ...s, color: colores[s.id] ?? null })), now, horasPausa, maquinas);
+    const fijados = leerFijados(shared("hq.fijados")), actividad = shared("hq.actividad");
+    this.lugares = limpiarFijados(fijados, ids, listas);
+    this.actividad = actualizarActividad(actividad, sueltos, now, ids, listas);
+    const proys = ordenar(sueltos, this.lugares, this.actividad);
     this.vista = { sesiones: ss, necesitan, proyectos: proys };
+    this.rearmar({ forzar });
     if (checking()) return;
+    if (this.lugares !== fijados) setShared("hq.fijados", this.lugares);
+    if (this.actividad !== actividad) setShared("hq.actividad", this.actividad);
     const faltan = coloresFaltantes(sps, colores);
     if (Object.keys(faltan).length) setShared("space.colors", { ...colores, ...faltan });
-    setAgentOrder(orden(necesitan, proys));
     const pedidos = Object.fromEntries(ss.map((s) => [s.address, pedido(s.ficha, this.prs[s.address]?.pr)]));
     setShared("hq.snapshot", snapshot({ sesiones: ss, proyectos: proys, necesitan, prs: this.prs, pedidos,
       planes: this.planes, contexto: this.contexto, ts: Date.now(),
@@ -122,11 +154,38 @@ export default class HqSidebar extends View {
     if (cx) this.reconciliarVista(proys, cx);
   }
 
+  // Sin reemplazar las filas, los datos se actualizan pero nada cambia de lugar bajo el puntero.
+  quieta() {
+    return Boolean(this.drag?.activo) || congelado({ encima: this.encima, ultimoMov: this.ultimoMov, now: Date.now() });
+  }
+
+  avisos() {
+    const ms = machines();
+    const deMaquina = conf().maquinas.flatMap((nombre) => {
+      const layout = ms.find((m) => m.name === nombre)?.layout;
+      return layout === "ready" ? [] : [`${nombre}, ${layout === "loading" ? "conectando" : "sin conexión"}`];
+    });
+    return this.fichasOk ? deMaquina : ["fichas no disponibles", ...deMaquina];
+  }
+
+  rearmar({ forzar = false } = {}) {
+    const srv = servidores(machines(), conf().maquinas);
+    const nuevas = armarLista({ ...this.vista, servidores: srv, avisos: this.avisos(), verMas: this.verMas,
+      desplegados: this.desplegados, pausasAbiertas: this.abiertos,
+      texto: this.texto, ordenBusqueda: this.ordenBusqueda, elegido: this.elegido });
+    const congelada = !forzar && !this.texto && this.quieta();
+    Object.assign(this, aplicarLista({ antes: this, nuevas, congelada }));
+    this.elegido = nuevas.elegido;
+    this.datos = refrescarDatos({ antes: this.datos, filas: this.filas, ...this.vista, servidores: srv });
+    if (!congelada && !checking()) setAgentOrder(this.navegacion);
+  }
+
+  colorGrupo(g, t) {
+    return { bloqueada: t.blocked, espera: t.ansi3, trabajando: t.ansi2, quieta: t.dim }[g];
+  }
+
   colorEstado(s, t) {
-    if (s.status === "blocked") return t.blocked;
-    if (s.status === "working") return t.ansi2;
-    if (s.status === "done" || s.ficha?.espera) return t.ansi3;
-    return t.dim;
+    return this.colorGrupo(grupo(s), t);
   }
 
   titulo(text, n, t) {
@@ -135,46 +194,121 @@ export default class HqSidebar extends View {
       .child(div().text_size(10).text_color(t.dim).child(n == null ? "" : String(n)));
   }
 
-  fila(s, t, extra) {
-    return v_flex().id(`s-${s.address}`).mx(6).px(8).py(4).rounded(6).cursor_pointer()
+  fila(f, s, cerrada, t) {
+    const motivo = s.ficha?.espera?.motivo ?? (s.status === "blocked" ? "bloqueada" : "");
+    return v_flex().id(f.k).mx(6).px(8).py(4).rounded(6)
+      .when(cerrada, (x) => x.opacity(0.45))
       .when(this.elegidas().includes(s.address), (x) => x.bg(t.selected))
-      .hover((x) => x.bg(t.hover)).on_click((e, cx) => e.modifiers?.platform
-        ? this.elegir(s.address, cx)
-        : cx.spawn(async () => this.irA(s.address)))
+      .when(!cerrada, (x) => x.cursor_pointer().hover((h) => h.bg(t.hover)).on_click((e, cx) => {
+        if (this.arrastro || this.drag?.activo) return;
+        if (e.modifiers?.platform) this.elegir(s.address, cx);
+        else cx.spawn(async () => this.irA(s.address));
+      }))
       .child(h_flex().gap(7).items_center()
         .child(div().size(7).rounded(4).flex_none().bg(this.colorEstado(s, t)))
         .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.foreground).child(s.titulo))
         .child(s.sinDescribir ? div().text_size(10).text_color(t.dim).child("sin describir") : div()))
-      .child(extra ? div().pl(14).truncate().text_size(11).text_color(t.muted).child(extra) : div());
+      .when(f.extra, (x) => x.child(div().pl(14).h(16).truncate().text_size(11).text_color(t.muted).child(motivo)));
   }
 
-  proyecto(p, t) {
+  destino() {
+    const { drag } = this;
+    if (!drag?.activo) return null;
+    return destinoArrastre({ visibles: this.visibles(), proys: this.vista.proyectos, lugares: this.lugares,
+      actividad: this.actividad, drag: drag.id, over: drag.over });
+  }
+
+  visibles() {
+    return this.filas.filter((f) => f.tipo === "proyecto").map((f) => f.id);
+  }
+
+  sesionesDe(p, t) {
+    const { pausa, ...n } = conteos(p);
+    const puntos = Object.entries(n).filter(([, cant]) => cant).map(([g, cant]) => h_flex().gap(3).items_center().flex_none()
+      .child(div().size(7).rounded(4).bg(this.colorGrupo(g, t)))
+      .child(div().text_size(11).text_color(t.muted).child(String(cant))));
+    if (pausa && this.ancho >= 220) puntos.push(div().flex_none().text_size(11).text_color(t.dim).child(`${puntos.length ? "· " : ""}${pausa} en pausa`));
+    return h_flex().gap(6).items_center().flex_none().children(puntos);
+  }
+
+  proyecto(f, p, cerrada, destino, t) {
     const color = p.color ? (t[p.color] ?? t.dim) : t.dim;
-    const abierto = this.abiertos.has(p.id);
-    const plegado = this.plegados.has(p.id);
     const vacio = !p.activas.length && !p.pausadas.length;
-    const out = [h_flex().id(`p-${p.id}`).mx(6).mt(2).px(8).py(4).gap(7).items_center().rounded(6).cursor_pointer()
-      .when(this.over === p.id, (x) => x.bg(t.selected))
-      .hover((x) => x.bg(t.hover))
-      .on_mouse_down("left", () => { this.drag = p.id; this.over = null; })
-      .on_mouse_move((_e, cx) => { if (this.drag && this.drag !== p.id && this.over !== p.id) { this.over = p.id; cx.notify(); } })
-      .on_mouse_up("left", (_e, cx) => this.soltar(p, cx))
+    const aca = destino && this.drag.over === p.id;
+    const derecha = aca
+      ? div().flex_none().px(6).rounded(5).bg(t.accent).text_size(10.5).text_color(t.accent_foreground)
+        .child(destino.tipo === "soltar" ? "Soltar pin" : `Fijar en ${destino.fila}`)
+      : div().flex_none().text_size(10.5).text_color(t.dim)
+        .child(this.ancho >= 300 ? haceCuanto(this.actividad[p.id], Date.now()) : "");
+    return h_flex().id(f.k).mx(6).mt(2).px(8).py(4).gap(7).items_center().rounded(6)
+      .when(cerrada || (this.drag?.activo && this.drag.id === p.id), (x) => x.opacity(0.45))
+      .when(aca || this.elegido === p.id, (x) => x.bg(t.selected))
+      .when(!cerrada, (x) => x.cursor_pointer().hover((h) => h.bg(t.hover))
+        .on_mouse_down("left", (e) => this.apretar(p.id, e))
+        .on_click((_e, cx) => { if (!this.arrastro && !this.drag?.activo) this.abrir(p.id, cx); }))
+      .when(p.fijado, (x) => x.child(div().id(`pin-${p.id}`).flex_none().text_size(9).cursor_pointer()
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.cambiarFijados(soltarPin(this.lugares, p.id), cx); }).child("📌")))
       .child(div().id(`pl-${p.id}`).w(10).flex_none().text_size(10).text_color(t.dim)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { this.plegar(p.id); cx.notify(); })
-        .child(vacio ? "" : plegado ? "▸" : "▾"))
+        .on_click((_e, cx) => { cx.stop_propagation(); this.desplegar(p.id, cx); })
+        .child(vacio || this.texto ? "" : this.desplegados.has(p.id) ? "▾" : "▸"))
       .child(div().w(3).h(14).rounded(2).flex_none().bg(color))
-      .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(p.nombre))
-      .child(div().text_size(11).text_color(t.dim).child(plegado ? resumenPlegado(p) : p.activas.length ? String(p.activas.length) : ""))];
-    if (plegado) return out;
-    for (const s of p.activas) out.push(div().pl(12).child(this.fila(s, t)));
-    if (p.pausadas.length) {
-      out.push(h_flex().id(`pz-${p.id}`).ml(26).px(6).py(2).cursor_pointer()
-        .on_click((_e, cx) => { abierto ? this.abiertos.delete(p.id) : this.abiertos.add(p.id); cx.notify(); })
-        .child(div().text_size(11).text_color(t.dim).child(`${abierto ? "▾" : "▸"} en pausa · ${p.pausadas.length}`)));
-      if (abierto) for (const s of p.pausadas) out.push(div().pl(12).child(this.fila(s, t)));
+      .child(h_flex().flex_1().min_w(0).gap(5).items_center()
+        .child(div().min_w(0).truncate().text_size(12.5).text_color(t.foreground).child(p.nombre))
+        .child(p.maquina ? div().flex_none().text_size(11).text_color(t.dim).child(`· ${p.maquina}`) : div()))
+      .child(this.sesionesDe(p, t))
+      .child(derecha);
+  }
+
+  pausa(f, p, t) {
+    const abierto = this.abiertos.has(p.id);
+    return h_flex().id(f.k).ml(26).px(6).py(2).cursor_pointer()
+      .on_click((_e, cx) => { abierto ? this.abiertos.delete(p.id) : this.abiertos.add(p.id); this.rearmar({ forzar: true }); cx.notify(); })
+      .child(div().text_size(11).text_color(t.dim).child(`${abierto ? "▾" : "▸"} en pausa · ${p.pausadas.length}`));
+  }
+
+  dibujarFila(f, i, destino, t) {
+    const { dato, cerrada } = this.datos.get(f.k) ?? {};
+    const el = this.contenido(f, dato, cerrada, destino, t);
+    if (!f.proyecto) return el;
+    const borde = destino?.tipo === "fijar" && this.drag.over === f.proyecto && (destino.linea === "antes"
+      ? f.tipo === "proyecto" && "top" : this.filas[i + 1]?.proyecto !== f.proyecto && "bottom");
+    const linea = () => div().absolute().left(8).right(8).h(2).rounded(1).bg(t.accent);
+    return div().relative()
+      .on_mouse_move((_e, cx) => {
+        if (!this.drag || this.drag.over === f.proyecto) return;
+        this.drag.over = f.proyecto;
+        if (this.drag.activo) cx.notify();
+      })
+      .when(f.tipo === "sesion", (x) => x.pl(12))
+      .child(el)
+      .when(borde === "top", (x) => x.child(linea().top(0)))
+      .when(borde === "bottom", (x) => x.child(linea().bottom(0)));
+  }
+
+  contenido(f, dato, cerrada, destino, t) {
+    const aviso = (texto, color) => div().px(10).pt(8).text_size(11).text_color(color).child(texto);
+    if (f.tipo === "aviso") return aviso(f.id, t.ansi3);
+    if (f.tipo === "vacio") return aviso("Ningún proyecto coincide", t.muted);
+    if (f.k === "t-necesitan") return this.titulo("Te necesitan", this.vista.necesitan.length, t);
+    if (f.k === "t-servidores") return this.titulo("Servidores", null, t);
+    if (f.k === "t-proyectos") {
+      return h_flex().px(10).pt(12).pb(4).items_center()
+        .child(div().flex_1().text_size(10).text_color(t.muted).child("PROYECTOS"))
+        .child(div().id("nuevo-space").px(6).rounded(4).cursor_pointer().hover((x) => x.bg(t.hover)).text_color(t.muted)
+          .on_click(() => run("space.new", { machine: "" })).child("＋"));
     }
-    return out;
+    if (f.tipo === "vermas") {
+      const ocultas = this.vista.necesitan.length - this.filas.filter((x) => x.k.startsWith("n-")).length;
+      return h_flex().id("vermas").mx(6).px(22).py(3).rounded(6).cursor_pointer().hover((x) => x.bg(t.hover))
+        .on_click((_e, cx) => { this.verMas = !this.verMas; this.rearmar({ forzar: true }); cx.notify(); })
+        .child(div().text_size(11).text_color(t.muted).child(this.verMas ? "ver menos" : `ver ${Math.max(0, ocultas)} más`));
+    }
+    if (!dato) return div();
+    if (f.tipo === "servidor") return this.servidor(dato, t);
+    if (f.tipo === "pausa") return this.pausa(f, dato, t);
+    return f.tipo === "proyecto" ? this.proyecto(f, dato, cerrada, destino, t) : this.fila(f, dato, cerrada, t);
   }
 
   // pane.focus cambia de space y tab (agent.focus solo elige el agente de un bloque agent).
@@ -200,22 +334,87 @@ export default class HqSidebar extends View {
     });
   }
 
-  plegar(id) {
-    this.plegados.has(id) ? this.plegados.delete(id) : this.plegados.add(id);
-    localStorage.setItem("plegados", JSON.stringify([...this.plegados]));
+  desplegar(id, cx) {
+    this.desplegados.has(id) ? this.desplegados.delete(id) : this.desplegados.add(id);
+    localStorage.setItem("desplegados", JSON.stringify([...this.desplegados]));
+    this.rearmar({ forzar: true });
+    cx.notify();
   }
 
-  // Soltar sobre otro proyecto de la misma máquina lo mueve ahí. Soltar donde se apretó es un click.
-  soltar(p, cx) {
-    const d = this.drag, o = this.over;
-    this.drag = null; this.over = null;
+  apretar(id, e) {
+    this.arrastro = false;
+    if (!this.texto) this.drag = { id, x: e.position.x, y: e.position.y, activo: false, over: id };
+  }
+
+  arrastrar(e, cx) {
+    const d = this.drag;
     if (!d) return;
-    if (d === p.id && !o) { this.clickProyecto(p, cx); return; }
-    const sps = spaces();
-    const mq = (id) => sps.find((x) => x.id === id)?.machine ?? null;
-    const at = o === p.id && mq(d) === mq(o) ? destinoMover(sps, d, o) : null;
-    if (at) run("space.move", { id: d, index: at });
+    if (e.pressed_button !== "left") { this.drag = null; if (d.activo) cx.notify(); return; }
+    const zoom = settings().zoom || 1;
+    if (!d.activo) {
+      if (Math.hypot(e.position.x - d.x, e.position.y - d.y) / zoom < ARRASTRE_MIN) return;
+      d.activo = true;
+      cx.notify();
+    }
+    const { x, y } = e.local_position, { width, height } = e.bounds;
+    if (x < 0 || y < 0 || x > width || y > height) {
+      if (d.over !== null) { d.over = null; cx.notify(); }
+    } else if (y / zoom < BORDE_SCROLL) {
+      this.scroll.scroll_to_item(this.filas.findIndex((f) => f.k === "t-proyectos"));
+      cx.notify();
+    }
+  }
+
+  // El click puede llegar antes o después de esto: `arrastro` lo frena hasta el próximo mouse_down.
+  soltar(cx) {
+    const d = this.drag;
+    if (!d) return;
+    const destino = this.destino();
+    this.drag = null;
+    this.arrastro = d.activo;
+    if (destino) {
+      const presentes = new Set(this.vista.proyectos.map((p) => p.id));
+      this.cambiarFijados(destino.tipo === "soltar" ? soltarPin(this.lugares, d.id) : fijar(this.lugares, d.id, destino.fila, presentes), cx);
+    } else if (d.activo) cx.notify();
+  }
+
+  cambiarFijados(lugares, cx) {
+    setShared("hq.fijados", lugares);
+    this.collect(cx, { forzar: true });
     cx.notify();
+  }
+
+  buscar(cx) {
+    const texto = this.input.value().trim();
+    if (texto === this.texto) return;
+    this.ordenBusqueda = texto ? this.ordenBusqueda ?? this.visibles() : null;
+    this.texto = texto;
+    this.rearmar({ forzar: true });
+    cx.notify();
+  }
+
+  limpiarBusqueda(cx) {
+    this.input.blur();
+    this.input.set_value("");
+    this.buscar(cx);
+  }
+
+  teclaBusqueda(e, cx) {
+    if (e.key === "escape") this.limpiarBusqueda(cx);
+    else if (this.texto && (e.key === "down" || e.key === "up")) {
+      const ids = this.visibles();
+      this.elegido = elegir(ids, this.elegido, e.key === "down" ? 1 : -1);
+      if (this.elegido) this.scroll.scroll_to_item(ids.indexOf(this.elegido));
+      cx.notify();
+    } else return;
+    cx.stop_propagation();
+  }
+
+  abrir(id, cx) {
+    const p = this.vista.proyectos.find((x) => x.id === id);
+    if (!p) return;
+    if (this.texto) this.limpiarBusqueda(cx);
+    this.clickProyecto(p, cx);
   }
 
   // Un servidor abre su space, o uno nuevo en esa máquina.
@@ -392,31 +591,24 @@ export default class HqSidebar extends View {
     if (p.historial) return this.renderHistorial(t);
     if (p.header) return this.renderCabecera(p.header, t);
     if (p.mini) return this.renderMini(p.mini, t);
-    const { necesitan, proyectos: proys } = this.vista;
-    const filas = [];
-    if (!this.fichasOk) filas.push(div().px(10).pt(8).text_size(11).text_color(t.ansi3).child("fichas no disponibles"));
-    filas.push(this.titulo("Te necesitan", necesitan.length, t));
-    for (const s of necesitan) filas.push(this.fila(s, t, s.ficha?.espera?.motivo ?? (s.status === "blocked" ? "bloqueada" : "")));
-    filas.push(h_flex().px(10).pt(12).pb(4).items_center()
-      .child(div().flex_1().text_size(10).text_color(t.muted).child("PROYECTOS"))
-      .child(div().id("nuevo-space").px(6).rounded(4).cursor_pointer().hover((x) => x.bg(t.hover)).text_color(t.muted)
-        .on_click(() => run("space.new", { machine: "" })).child("＋")));
-    for (const pr of proys.filter((x) => !x.maquina)) filas.push(...this.proyecto(pr, t));
-    const ms = machines();
-    for (const nombre of conf().maquinas) {
-      const m = ms.find((x) => x.name === nombre);
-      filas.push(h_flex().px(10).pt(12).pb(4).gap(6).items_center()
-        .child(div().size(6).rounded(3).bg(m?.layout === "ready" ? t.ansi2 : t.blocked))
-        .child(div().text_size(10).text_color(t.muted).child(nombre.toUpperCase())));
-      for (const pr of proys.filter((x) => x.maquina === nombre)) filas.push(...this.proyecto(pr, t));
-    }
-    const srv = servidores(ms, conf().maquinas);
-    if (srv.length) {
-      filas.push(this.titulo("Servidores", null, t));
-      for (const m of srv) filas.push(this.servidor(m, t));
-    }
-    return v_flex().size_full()
-      .child(div().id("hq-scroll").flex_1().min_h(0).overflow_y_scrollbar().children(filas))
+    const destino = this.destino();
+    return v_flex().id("hq").size_full()
+      .on_size_change((size, cx) => { this.ancho = size.width / (settings().zoom || 1); cx.notify(); })
+      .child(h_flex().id("hq-buscar").h(30).flex_none().mx(8).mt(6).px(8).gap(7).items_center().rounded(7)
+        .border_1().border_color(this.texto ? t.accent : t.border).bg(t.background)
+        .on_key_down((e, cx) => this.teclaBusqueda(e, cx))
+        .child(svg("mods/workspace-chrome/search.svg").size(13).flex_none().text_color(t.dim))
+        .child(Input.new(this.input).flex_1().h_full().text_size(12.5).text_color(t.foreground)))
+      .child(div().id("hq-scroll").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+        .on_hover((encima, cx) => {
+          this.encima = encima;
+          this.ultimoMov = Date.now();
+          if (!encima && this.pendiente) { this.collect(cx); cx.notify(); }
+        })
+        .on_mouse_move(() => { this.ultimoMov = Date.now(); })
+        .on_window_mouse_move((e, cx) => this.arrastrar(e, cx))
+        .on_window_mouse_up("left", (_e, cx) => this.soltar(cx))
+        .children(this.filas.map((f, i) => this.dibujarFila(f, i, destino, t))))
       .child(h_flex().id("historial").mx(6).my(6).px(8).py(5).gap(7).rounded(6).cursor_pointer()
         .hover((x) => x.bg(t.hover)).on_click(() => this.abrirHistorial())
         .child(div().text_size(12).text_color(t.muted).child("◷ Historial"))
