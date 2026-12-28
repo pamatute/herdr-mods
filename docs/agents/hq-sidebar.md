@@ -7,14 +7,16 @@ Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec 
 | Archivo | Qué hace |
 |---|---|
 | `main.js` | La vista. La copia sin props `header`, `mini` ni `historial` es la coordinadora: lee, publica `setAgentOrder`, `space.colors` y `hq.snapshot`, y dibuja. Con `historial` dibuja el overlay del historial |
-| `model.js` | Funciones puras: validar fichas, unir fichas con agentes, te necesitan, pausa, proyectos, orden, colores faltantes y snapshot |
+| `model.js` | Funciones puras: validar fichas, unir fichas con agentes, te necesitan, pausa, proyectos, actividad, fijados, destino del arrastre, filas de la lista, filtro, colores faltantes y snapshot |
 | `read.js` | Lecturas con un `run(command, args, opts)` inyectado, la firma de `exec`. Fichas e historial por un `python3` fijo que devuelve una sola línea JSON, PR por rama, avance del plan y contexto |
 | `layout.js` | Armado y reconciliación del layout `hq-proyecto`, y `escribirProyecto`, la única escritura de ese archivo, con hash guardado y `writeTextFile` condicional |
 | `model.test.mjs`, `read.test.mjs`, `layout.test.mjs` | Tests. `read.test.mjs` corre también contra `execFile` real |
 
 ## Estado
 
-- En memoria: fichas, caché del historial por mtime, caché de PRs por `repo#rama`, y los grupos "en pausa" abiertos.
+- En memoria: fichas, caché del historial por mtime, caché de PRs por `repo#rama`, los grupos "en pausa" abiertos, y la lista dibujada (`filas`, `navegacion`, `datos`).
+- `shared("hq.fijados")`: tres lugares, cada uno con el id de un space o `null`. `shared("hq.actividad")`: última actividad por id de space. Un id se borra solo cuando su máquina está en `ready` y el space ya no existe.
+- `localStorage` `desplegados`: los proyectos abiertos. La clave vieja `plegados` se borra al iniciar.
 - `shared("hq.snapshot")`: lo que leen las cabeceras de la vista de proyecto. `localStorage` es por mod y props, así que las cabeceras no ven el de la coordinadora.
 - `shared("space.colors")`: solo se agregan colores a spaces locales que no tienen. Nunca se borran entradas, porque pueden ser de otras máquinas.
 
@@ -34,6 +36,11 @@ Notas para agentes. Lo que ve la persona está en `docs/hq-sidebar.md`. La spec 
 
 ## Comportamiento a conservar
 
+- **La lista se dibuja desde `this.filas`.** Congelar es no reemplazarla. `aplicarLista` decide, y mientras está congelada tampoco se publica `setAgentOrder`. Los datos de cada fila sí se actualizan, con `refrescarDatos`. Lo que hace la persona usa `forzar`.
+- **Las filas son hijos directos de `hq-scroll`.** El índice de `this.filas` es el que recibe `scroll_to_item`.
+- **La actividad no retrocede y una fecha futura no cuenta.** Otra máquina puede tener el reloj adelantado.
+- **El destino del arrastre sale de las filas que se ven**, no del orden recalculado.
+- **No se llama a `space.move`.** El orden de la barra es propio.
 - **Efectos solo fuera de `check`.** `herdr-app check` corre `init()` de verdad, así que todo `setShared`, `setAgentOrder` y `exec` va detrás de `checking()`.
 - **Rutas como argumentos.** Nunca interpolar rutas en un `sh -c`. Las carpetas pueden tener espacios y apóstrofes.
 - **Fichas multilínea.** Las fichas se escriben indentadas. Leerlas por línea las corta, por eso el `python3` devuelve todo en un JSON.
